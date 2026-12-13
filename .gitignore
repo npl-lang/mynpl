@@ -1,0 +1,10 @@
+.cache/
+build/
+
+*.a
+*.dylib
+*.so
+*.lib
+*.dll
+*.o
+

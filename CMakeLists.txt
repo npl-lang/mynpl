@@ -1,0 +1,223 @@
+cmake_minimum_required(VERSION 3.20)
+project(npl_ui VERSION 0.1.0 LANGUAGES C)
+
+set(CMAKE_C_STANDARD 99)
+set(CMAKE_C_STANDARD_REQUIRED ON)
+set(CMAKE_C_EXTENSIONS OFF)
+
+# ---- Locate installed NPL SDK (unmodified npl master) -----------------------
+set(NPL_PREFIX "" CACHE PATH "Prefix of installed NPL toolchain (contains include/npl and lib/npl)")
+if(NOT NPL_PREFIX AND DEFINED ENV{NPL_PREFIX})
+  set(NPL_PREFIX "$ENV{NPL_PREFIX}")
+endif()
+if(NOT NPL_PREFIX)
+  find_program(_npl_cli NAMES npl nplc npli)
+  if(_npl_cli)
+    get_filename_component(_npl_bin_dir "${_npl_cli}" DIRECTORY)
+    get_filename_component(NPL_PREFIX "${_npl_bin_dir}" DIRECTORY)
+  endif()
+endif()
+
+find_path(NPL_INCLUDE_DIR
+  NAMES npl/npl.h
+  HINTS "${NPL_PREFIX}/include" "$ENV{NPL_INCLUDE}"
+)
+if(NOT NPL_INCLUDE_DIR)
+  message(FATAL_ERROR
+    "Could not find npl/npl.h. Pass -DNPL_PREFIX=/path/to/npl/prefix (or build tree).")
+endif()
+
+# Support both <prefix>/include/npl/npl.h and checkout runtime/npl.h
+set(_npl_inc_dirs "${NPL_INCLUDE_DIR}" "${NPL_INCLUDE_DIR}/npl")
+
+find_library(NPL_RUNTIME_SHARED
+  NAMES npl_runtime libnpl_runtime
+  HINTS "${NPL_PREFIX}/lib/npl" "${NPL_PREFIX}/lib"
+)
+if(NOT NPL_RUNTIME_SHARED AND NOT APPLE)
+  message(FATAL_ERROR
+    "Could not find shared libnpl_runtime under ${NPL_PREFIX}/lib/npl.")
+endif()
+
+# ---- Locate wgpu-native (only third-party dependency) -----------------------
+set(NPL_WGPU_NATIVE_VERSION "v29.0.1.1" CACHE STRING "wgpu-native release tag")
+set(NPL_WGPU_NATIVE_DIR "" CACHE PATH "Path to extracted wgpu-native archive")
+
+if(NOT NPL_WGPU_NATIVE_DIR)
+  if(WIN32)
+    if(MSVC)
+      set(_npl_wgpu_target "windows-x86_64-msvc")
+    else()
+      set(_npl_wgpu_target "windows-x86_64-gnu")
+    endif()
+  elseif(APPLE)
+    if(CMAKE_SYSTEM_PROCESSOR MATCHES "arm64|aarch64")
+      set(_npl_wgpu_target "macos-aarch64")
+    else()
+      set(_npl_wgpu_target "macos-x86_64")
+    endif()
+  else()
+    if(CMAKE_SYSTEM_PROCESSOR MATCHES "aarch64|arm64")
+      set(_npl_wgpu_target "linux-aarch64")
+    else()
+      set(_npl_wgpu_target "linux-x86_64")
+    endif()
+  endif()
+  set(_npl_wgpu_default "${CMAKE_SOURCE_DIR}/.cache/wgpu-native/${NPL_WGPU_NATIVE_VERSION}/${_npl_wgpu_target}")
+  if(EXISTS "${_npl_wgpu_default}/include/webgpu/webgpu.h")
+    set(NPL_WGPU_NATIVE_DIR "${_npl_wgpu_default}")
+  endif()
+endif()
+
+if(NOT NPL_WGPU_NATIVE_DIR OR NOT EXISTS "${NPL_WGPU_NATIVE_DIR}/include/webgpu/webgpu.h")
+  message(FATAL_ERROR
+    "wgpu-native (${NPL_WGPU_NATIVE_VERSION}) not found. "
+    "Run ./tools/fetch_wgpu_native.sh (or .ps1) or pass -DNPL_WGPU_NATIVE_DIR=<dir>.")
+endif()
+
+# ---- Sources & platform bindings --------------------------------------------
+set(_ui_native_dir "${CMAKE_SOURCE_DIR}/lib/npl/ui/native")
+set(_npl_ui_sources
+  ${_ui_native_dir}/ui_handles.c
+  ${_ui_native_dir}/ui_gpu_wgpu.c
+  ${_ui_native_dir}/ui_image_registry.c
+  ${_ui_native_dir}/ui_gpu_pipelines.c
+  ${_ui_native_dir}/ui_gpu_cmds.c
+  ${_ui_native_dir}/ui_gpu_glass.c
+  ${_ui_native_dir}/ui_material.c
+  ${_ui_native_dir}/ui_layout.c
+  ${_ui_native_dir}/ui_scene.c
+  ${_ui_native_dir}/ui_text.c
+  ${_ui_native_dir}/ui_text_cache.c
+  ${_ui_native_dir}/ui_path.c
+  ${_ui_native_dir}/ui_ffi.c
+)
+
+set(_npl_ui_libs "")
+set(_npl_ui_defs "")
+set(_npl_ui_includes ${_npl_inc_dirs} "${NPL_WGPU_NATIVE_DIR}/include")
+
+if(WIN32)
+  list(APPEND _npl_ui_sources ${_ui_native_dir}/ui_platform_win32.c)
+  if(EXISTS "${NPL_WGPU_NATIVE_DIR}/lib/libwgpu_native.dll.a")
+    set(_npl_wgpu_link "${NPL_WGPU_NATIVE_DIR}/lib/libwgpu_native.dll.a")
+  else()
+    set(_npl_wgpu_link "${NPL_WGPU_NATIVE_DIR}/lib/wgpu_native.dll.lib")
+  endif()
+  set(_npl_wgpu_runtime "${NPL_WGPU_NATIVE_DIR}/lib/wgpu_native.dll")
+  list(APPEND _npl_ui_libs "${_npl_wgpu_link}" user32 gdi32 imm32)
+elseif(APPLE)
+  enable_language(OBJC)
+  list(APPEND _npl_ui_sources ${_ui_native_dir}/ui_platform_macos.m)
+  set(_npl_wgpu_link "${NPL_WGPU_NATIVE_DIR}/lib/libwgpu_native.dylib")
+  set(_npl_wgpu_runtime "${NPL_WGPU_NATIVE_DIR}/lib/libwgpu_native.dylib")
+  list(APPEND _npl_ui_libs "${_npl_wgpu_link}"
+    "-framework Cocoa" "-framework QuartzCore" "-framework CoreText"
+    "-framework CoreGraphics" "-framework CoreFoundation")
+else()
+  list(APPEND _npl_ui_sources ${_ui_native_dir}/ui_platform_linux.c)
+  set(_npl_wgpu_link "${NPL_WGPU_NATIVE_DIR}/lib/libwgpu_native.so")
+  set(_npl_wgpu_runtime "${NPL_WGPU_NATIVE_DIR}/lib/libwgpu_native.so")
+  find_package(PkgConfig QUIET)
+  if(PkgConfig_FOUND)
+    pkg_check_modules(NPL_UI_X11 QUIET x11)
+    pkg_check_modules(NPL_UI_FT QUIET freetype2 fontconfig)
+  endif()
+  if(NPL_UI_X11_FOUND)
+    list(APPEND _npl_ui_includes ${NPL_UI_X11_INCLUDE_DIRS})
+    list(APPEND _npl_ui_libs ${NPL_UI_X11_LIBRARIES})
+  else()
+    list(APPEND _npl_ui_libs X11)
+  endif()
+  if(NPL_UI_FT_FOUND)
+    list(APPEND _npl_ui_defs NPL_UI_HAS_FREETYPE=1)
+    list(APPEND _npl_ui_includes ${NPL_UI_FT_INCLUDE_DIRS})
+    list(APPEND _npl_ui_libs ${NPL_UI_FT_LIBRARIES})
+  else()
+    find_package(Freetype QUIET)
+    find_library(NPL_UI_FONTCONFIG_LIB fontconfig)
+    find_path(NPL_UI_FONTCONFIG_INC fontconfig/fontconfig.h)
+    if(Freetype_FOUND AND NPL_UI_FONTCONFIG_LIB)
+      list(APPEND _npl_ui_defs NPL_UI_HAS_FREETYPE=1)
+      list(APPEND _npl_ui_includes ${FREETYPE_INCLUDE_DIRS} ${NPL_UI_FONTCONFIG_INC})
+      list(APPEND _npl_ui_libs ${FREETYPE_LIBRARIES} ${NPL_UI_FONTCONFIG_LIB})
+    endif()
+  endif()
+  list(APPEND _npl_ui_libs "${_npl_wgpu_link}" m pthread)
+endif()
+
+# ---- Embed WGSL shaders into generated header -------------------------------
+set(_npl_ui_shader_dir "${_ui_native_dir}/shaders")
+set(_npl_ui_shader_header "${CMAKE_BINARY_DIR}/generated/ui_shaders_embedded.h")
+file(GLOB _npl_ui_shader_files CONFIGURE_DEPENDS "${_npl_ui_shader_dir}/*.wgsl")
+add_custom_command(
+  OUTPUT "${_npl_ui_shader_header}"
+  DEPENDS "${CMAKE_SOURCE_DIR}/cmake/embed_shaders.cmake" ${_npl_ui_shader_files}
+  COMMAND ${CMAKE_COMMAND}
+    -DSHADER_DIR=${_npl_ui_shader_dir}
+    -DOUT=${_npl_ui_shader_header}
+    -P "${CMAKE_SOURCE_DIR}/cmake/embed_shaders.cmake"
+  COMMENT "npl_ui: embedding WGSL shaders"
+  VERBATIM)
+add_custom_target(npl_ui_shaders DEPENDS "${_npl_ui_shader_header}")
+
+# ---- Build shared libnpl_ui into ./lib/npl/native/ for auto-discovery -------
+set(NPL_UI_NATIVE_OUT_DIR "${CMAKE_SOURCE_DIR}/lib/npl/native" CACHE PATH
+  "Directory where libnpl_ui and sibling wgpu_native are staged for (npl native)")
+
+add_library(npl_ui SHARED ${_npl_ui_sources})
+add_dependencies(npl_ui npl_ui_shaders)
+set_target_properties(npl_ui PROPERTIES
+  OUTPUT_NAME "npl_ui"
+  LIBRARY_OUTPUT_DIRECTORY "${NPL_UI_NATIVE_OUT_DIR}"
+  RUNTIME_OUTPUT_DIRECTORY "${NPL_UI_NATIVE_OUT_DIR}"
+  ARCHIVE_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/lib"
+)
+target_include_directories(npl_ui PRIVATE
+  "${_ui_native_dir}"
+  "${CMAKE_BINARY_DIR}/generated"
+  ${_npl_ui_includes}
+)
+if(_npl_ui_defs)
+  target_compile_definitions(npl_ui PRIVATE ${_npl_ui_defs})
+endif()
+
+if(APPLE)
+  # Resolve runtime NplVal helpers from the host npli/nplc shared runtime.
+  target_link_options(npl_ui PRIVATE "-Wl,-undefined,dynamic_lookup")
+  set_target_properties(npl_ui PROPERTIES
+    BUILD_RPATH "@loader_path"
+    INSTALL_RPATH "@loader_path"
+  )
+elseif(WIN32)
+  target_link_libraries(npl_ui PRIVATE "${NPL_RUNTIME_SHARED}")
+else()
+  target_link_libraries(npl_ui PRIVATE "${NPL_RUNTIME_SHARED}")
+  set_target_properties(npl_ui PROPERTIES
+    BUILD_RPATH "$ORIGIN"
+    INSTALL_RPATH "$ORIGIN"
+  )
+endif()
+target_link_libraries(npl_ui PRIVATE ${_npl_ui_libs})
+
+if(MSVC)
+  target_compile_options(npl_ui PRIVATE /W3)
+else()
+  target_compile_options(npl_ui PRIVATE -Wall -Wextra)
+endif()
+
+# Copy wgpu_native shared library beside libnpl_ui so $ORIGIN/@loader_path finds it.
+get_filename_component(_wgpu_rt_name "${_npl_wgpu_runtime}" NAME)
+add_custom_command(TARGET npl_ui POST_BUILD
+  COMMAND ${CMAKE_COMMAND} -E make_directory "${NPL_UI_NATIVE_OUT_DIR}"
+  COMMAND ${CMAKE_COMMAND} -E copy_if_different
+    "${_npl_wgpu_runtime}" "${NPL_UI_NATIVE_OUT_DIR}/${_wgpu_rt_name}"
+  COMMENT "npl_ui: staging ${_wgpu_rt_name} beside libnpl_ui"
+)
+
+# Optional install into <NPL_PREFIX>/lib/npl/native for global discovery.
+install(TARGETS npl_ui
+  LIBRARY DESTINATION lib/npl/native
+  RUNTIME DESTINATION lib/npl/native
+)
+install(FILES "${_npl_wgpu_runtime}" DESTINATION lib/npl/native)
