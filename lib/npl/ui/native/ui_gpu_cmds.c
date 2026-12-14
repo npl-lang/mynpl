@@ -19,6 +19,7 @@ static void unpack_rgba(float out[4], uint32_t c)
 static int push_batch(NplUiGpuContext *ctx, int kind, uint32_t idx)
 {
     if (ctx->batches_len > 0 &&
+        ctx->batches_len != ctx->glass_batch_split &&
         ctx->batches[ctx->batches_len - 1].kind == kind &&
         ctx->batches[ctx->batches_len - 1].first +
             ctx->batches[ctx->batches_len - 1].count == idx) {
@@ -72,6 +73,7 @@ int npl_ui_gpu_parse_draw_cmds(NplUiGpuContext *ctx, const uint8_t *bytes,
     ctx->glasses_len = 0;
     ctx->material_cmds_len = 0;
     ctx->batches_len = 0;
+    ctx->glass_batch_split = (size_t)-1;
     clear_rgba[0] = 0.08f;
     clear_rgba[1] = 0.08f;
     clear_rgba[2] = 0.12f;
@@ -232,6 +234,9 @@ int npl_ui_gpu_parse_draw_cmds(NplUiGpuContext *ctx, const uint8_t *bytes,
             } else {
                 gi.clip[2] = -1.0f;
                 gi.clip[3] = -1.0f;
+            }
+            if (ctx->glass_batch_split == (size_t)-1) {
+                ctx->glass_batch_split = ctx->batches_len;
             }
             ctx->glasses[ctx->glasses_len++] = gi;
         } else if (op == NPL_UI_CMD_MATERIAL) {

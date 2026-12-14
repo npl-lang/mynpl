@@ -53,7 +53,7 @@ struct VsOut {
   let p = in.local_pos - half_size;
   let continuous = q.corner.x != 0u;
   let dist = sd_box_style(p, half_size, q.radii, continuous);
-  let aa = max(fwidth(dist) * 0.5, 0.5 / max(u.scale, 1.0));
+  let aa = clamp(fwidth(dist) * 0.5, 0.5 / max(u.scale, 1.0), 1.0 / max(u.scale, 1.0));
   let fill_cov = 1.0 - smoothstep(-aa, aa, dist);
   var c1 = unpack_rgba(q.colors.x);
   if (q.colors.y != 0u) {

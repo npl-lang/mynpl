@@ -578,69 +578,84 @@ static int wgpu_submit_frame(NplUiGpuContext *ctx, const uint8_t *cmd_bytes,
     rp_desc.colorAttachmentCount = 1;
     rp_desc.colorAttachments = &color_att;
 
-    pass = wgpuCommandEncoderBeginRenderPass(enc, &rp_desc);
-    for (i = 0; i < ctx->batches_len; i++) {
-        WgpuBatch b = ctx->batches[i];
-        if (b.kind == 0 && quad_bg) {
-            wgpuRenderPassEncoderSetPipeline(pass, ctx->quad_pipeline);
-            wgpuRenderPassEncoderSetBindGroup(pass, 0, quad_bg, 0, NULL);
-            wgpuRenderPassEncoderDraw(pass, 6, b.count, 0, b.first);
-        } else if (b.kind == 1 && glyph_bg) {
-            wgpuRenderPassEncoderSetPipeline(pass, ctx->glyph_pipeline);
-            wgpuRenderPassEncoderSetBindGroup(pass, 0, glyph_bg, 0, NULL);
-            wgpuRenderPassEncoderDraw(pass, 6, b.count, 0, b.first);
-        } else if (b.kind == 2 && path_bg) {
-            wgpuRenderPassEncoderSetPipeline(pass, ctx->path_pipeline);
-            wgpuRenderPassEncoderSetBindGroup(pass, 0, path_bg, 0, NULL);
-            wgpuRenderPassEncoderSetVertexBuffer(pass, 0, ctx->path_buf, 0,
-                                                 WGPU_WHOLE_SIZE);
-            wgpuRenderPassEncoderDraw(pass, b.count, 1, b.first, 0);
-        } else if (b.kind == 3 && ctx->image_pipeline) {
-            WGPUTextureView view = NULL;
-            if (ensure_image_resource(ctx, b.id, &view) == 0) {
-                WGPUBindGroupEntry entries[4];
-                WGPUBindGroupDescriptor bgd;
-                WGPUBindGroup image_bg;
-                size_t bytes = ctx->glyphs_len * sizeof(WgpuGlyphInstance);
-                memset(entries, 0, sizeof(entries));
-                entries[0].binding = 0;
-                entries[0].buffer = ctx->uniform_buf;
-                entries[0].size = sizeof(WgpuUniforms);
-                entries[1].binding = 1;
-                entries[1].buffer = ctx->glyph_buf;
-                entries[1].size = bytes;
-                entries[2].binding = 2;
-                entries[2].textureView = view;
-                entries[3].binding = 3;
-                entries[3].sampler = ctx->atlas_sampler;
-                memset(&bgd, 0, sizeof(bgd));
-                bgd.layout = ctx->glyph_bgl;
-                bgd.entryCount = 4;
-                bgd.entries = entries;
-                image_bg = wgpuDeviceCreateBindGroup(ctx->device, &bgd);
-                if (image_bg) {
-                    wgpuRenderPassEncoderSetPipeline(pass, ctx->image_pipeline);
-                    wgpuRenderPassEncoderSetBindGroup(pass, 0, image_bg, 0, NULL);
+    {
+        size_t split = (use_glass && ctx->glass_batch_split != (size_t)-1)
+                           ? ctx->glass_batch_split
+                           : ctx->batches_len;
+        int phase;
+        for (phase = 0; phase < 2; phase++) {
+            size_t b_start = (phase == 0) ? 0 : split;
+            size_t b_end = (phase == 0) ? split : ctx->batches_len;
+            if (phase == 1) {
+                if (!use_glass || split >= ctx->batches_len) break;
+                color_att.view = target_view;
+                color_att.loadOp = WGPULoadOp_Load;
+            }
+            pass = wgpuCommandEncoderBeginRenderPass(enc, &rp_desc);
+            for (i = b_start; i < b_end; i++) {
+                WgpuBatch b = ctx->batches[i];
+                if (b.kind == 0 && quad_bg) {
+                    wgpuRenderPassEncoderSetPipeline(pass, ctx->quad_pipeline);
+                    wgpuRenderPassEncoderSetBindGroup(pass, 0, quad_bg, 0, NULL);
                     wgpuRenderPassEncoderDraw(pass, 6, b.count, 0, b.first);
-                    wgpuBindGroupRelease(image_bg);
+                } else if (b.kind == 1 && glyph_bg) {
+                    wgpuRenderPassEncoderSetPipeline(pass, ctx->glyph_pipeline);
+                    wgpuRenderPassEncoderSetBindGroup(pass, 0, glyph_bg, 0, NULL);
+                    wgpuRenderPassEncoderDraw(pass, 6, b.count, 0, b.first);
+                } else if (b.kind == 2 && path_bg) {
+                    wgpuRenderPassEncoderSetPipeline(pass, ctx->path_pipeline);
+                    wgpuRenderPassEncoderSetBindGroup(pass, 0, path_bg, 0, NULL);
+                    wgpuRenderPassEncoderSetVertexBuffer(pass, 0, ctx->path_buf, 0,
+                                                         WGPU_WHOLE_SIZE);
+                    wgpuRenderPassEncoderDraw(pass, b.count, 1, b.first, 0);
+                } else if (b.kind == 3 && ctx->image_pipeline) {
+                    WGPUTextureView view = NULL;
+                    if (ensure_image_resource(ctx, b.id, &view) == 0) {
+                        WGPUBindGroupEntry entries[4];
+                        WGPUBindGroupDescriptor bgd;
+                        WGPUBindGroup image_bg;
+                        size_t bytes = ctx->glyphs_len * sizeof(WgpuGlyphInstance);
+                        memset(entries, 0, sizeof(entries));
+                        entries[0].binding = 0;
+                        entries[0].buffer = ctx->uniform_buf;
+                        entries[0].size = sizeof(WgpuUniforms);
+                        entries[1].binding = 1;
+                        entries[1].buffer = ctx->glyph_buf;
+                        entries[1].size = bytes;
+                        entries[2].binding = 2;
+                        entries[2].textureView = view;
+                        entries[3].binding = 3;
+                        entries[3].sampler = ctx->atlas_sampler;
+                        memset(&bgd, 0, sizeof(bgd));
+                        bgd.layout = ctx->glyph_bgl;
+                        bgd.entryCount = 4;
+                        bgd.entries = entries;
+                        image_bg = wgpuDeviceCreateBindGroup(ctx->device, &bgd);
+                        if (image_bg) {
+                            wgpuRenderPassEncoderSetPipeline(pass, ctx->image_pipeline);
+                            wgpuRenderPassEncoderSetBindGroup(pass, 0, image_bg, 0, NULL);
+                            wgpuRenderPassEncoderDraw(pass, 6, b.count, 0, b.first);
+                            wgpuBindGroupRelease(image_bg);
+                        }
+                    }
                 }
             }
-        }
-    }
-    wgpuRenderPassEncoderEnd(pass);
-    wgpuRenderPassEncoderRelease(pass);
+            wgpuRenderPassEncoderEnd(pass);
+            wgpuRenderPassEncoderRelease(pass);
 
-    if (use_glass) {
-        if (npl_ui_gpu_glass_composite(ctx, enc, target_view, clear_rgba) != 0) {
-            wgpuCommandEncoderRelease(enc);
-            if (ctx->surface) {
-                wgpuTextureViewRelease(target_view);
-                wgpuTextureRelease(surf_tex.texture);
+            if (phase == 0 && use_glass) {
+                if (npl_ui_gpu_glass_composite(ctx, enc, target_view, clear_rgba) != 0) {
+                    wgpuCommandEncoderRelease(enc);
+                    if (ctx->surface) {
+                        wgpuTextureViewRelease(target_view);
+                        wgpuTextureRelease(surf_tex.texture);
+                    }
+                    if (quad_bg) wgpuBindGroupRelease(quad_bg);
+                    if (glyph_bg) wgpuBindGroupRelease(glyph_bg);
+                    if (path_bg) wgpuBindGroupRelease(path_bg);
+                    return -1;
+                }
             }
-            if (quad_bg) wgpuBindGroupRelease(quad_bg);
-            if (glyph_bg) wgpuBindGroupRelease(glyph_bg);
-            if (path_bg) wgpuBindGroupRelease(path_bg);
-            return -1;
         }
     }
 

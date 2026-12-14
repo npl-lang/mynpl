@@ -175,6 +175,7 @@ struct NplUiGpuContext {
     WgpuBatch *batches;
     size_t batches_len;
     size_t batches_cap;
+    size_t glass_batch_split;
 };
 
 static inline WGPUStringView wgpu_str(const char *s)
