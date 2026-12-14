@@ -65,6 +65,12 @@
 (define (format-sec sec)
   (ncm-format-ms (* (max 0.0 sec) 1000.0)))
 
+(define (format-track-num idx)
+  (let ((n (+ idx 1)))
+    (if (< n 10)
+        (string-append "0" (number->string n))
+        (number->string n))))
+
 (define (string-hash-idx s)
   (let ((n (string-length s)))
     (let loop ((i 0) (acc 0))
@@ -865,7 +871,7 @@
                                      (if (is-current-track? tr) (ncol dark-sig 'surface-hi) 0)))
                            ;; Left clickable Play area (index + title)
                            ,(pressable
-                              (lambda (_) (play-track-at! idx))
+                              (lambda (_) (play-track-at! (car (untrack (lambda () (signal-get pair-sig))))))
                               (lambda (h _a _f)
                                 `(box (flex 1 direction row align center gap 10 clip #t
                                        padding (4 0)
@@ -877,9 +883,7 @@
                                                    (if (is-current-track? tr)
                                                        NUNE-MAGENTA
                                                        (ncol dark-sig 'muted))))
-                                         ,(if (< (+ idx 1) 10)
-                                              (string-append "0" (number->string (+ idx 1)))
-                                              (number->string (+ idx 1))))
+                                         ,(lambda () (format-track-num (car (signal-get pair-sig)))))
                                    (text (font-size 13.0 weight 600 wrap none
                                           color ,(lambda ()
                                                    (cond
@@ -1056,7 +1060,7 @@
                                      transition (,nune-spring-snappy)
                                      bg ,(lambda () (if (is-current-track? tr) (ncol dark-sig 'surface-hi) 0)))
                                  ,(pressable
-                                    (lambda (_) (play-track-at! idx))
+                                    (lambda (_) (play-track-at! (car (untrack (lambda () (signal-get pair-sig))))))
                                     (lambda (h _a _f)
                                       `(box (flex 1 direction row align center gap 8 clip #t padding (4 0))
                                          (text (font-size 13.0
@@ -1123,13 +1127,11 @@
                                  transition (,nune-spring-snappy)
                                  bg ,(lambda () (if (is-current-track? tr) (ncol dark-sig 'surface-hi) 0)))
                              ,(pressable
-                                (lambda (_) (play-track-at! idx))
+                                (lambda (_) (play-track-at! (car (untrack (lambda () (signal-get pair-sig))))))
                                 (lambda (h _a _f)
                                   `(box (flex 1 direction row align center gap 12 clip #t padding (4 0))
                                      (text (font-size 11.0 weight 700 wrap none color ,(lambda () (ncol dark-sig 'muted)))
-                                           ,(if (< (+ idx 1) 10)
-                                                (string-append "0" (number->string (+ idx 1)))
-                                                (number->string (+ idx 1))))
+                                           ,(lambda () (format-track-num (car (signal-get pair-sig)))))
                                      (text (font-size 13.0 weight 600 wrap none
                                             color ,(lambda ()
                                                      (cond
@@ -1165,7 +1167,7 @@
                                  transition (,nune-spring-snappy)
                                  bg ,(lambda () (if (is-current-track? tr) (ncol dark-sig 'surface-hi) 0)))
                              ,(pressable
-                                (lambda (_) (play-track-at! idx))
+                                (lambda (_) (play-track-at! (car (untrack (lambda () (signal-get pair-sig))))))
                                 (lambda (h _a _f)
                                   `(box (flex 1 direction row align center gap 10 clip #t padding (4 0))
                                      (text (font-size 14.0 weight 700 wrap none color ,NUNE-MAGENTA) "♥")
@@ -1284,13 +1286,11 @@
                                bg ,(lambda () (if (is-current-track? tr) (ncol dark-sig 'surface-hi) 0)))
                            ,(pressable
                               (lambda (_)
-                                (play-from-list! (untrack (lambda () (signal-get artist-tracks-sig))) idx))
+                                (play-from-list! (untrack (lambda () (signal-get artist-tracks-sig))) (car (untrack (lambda () (signal-get pair-sig))))))
                               (lambda (h _a _f)
                                 `(box (flex 1 direction row align center gap 10 clip #t padding (4 0))
                                    (text (font-size 11.0 weight 700 wrap none color ,(lambda () (ncol dark-sig 'muted)))
-                                         ,(if (< (+ idx 1) 10)
-                                              (string-append "0" (number->string (+ idx 1)))
-                                              (number->string (+ idx 1))))
+                                         ,(lambda () (format-track-num (car (signal-get pair-sig)))))
                                    (text (font-size 13.0 weight 600 wrap none
                                           color ,(lambda ()
                                                    (cond
@@ -1381,7 +1381,7 @@
                            (tr (cdr p)))
                       (pressable
                         (lambda (_)
-                          (play-from-list! (untrack (lambda () (signal-get album-tracks-sig))) idx))
+                          (play-from-list! (untrack (lambda () (signal-get album-tracks-sig))) (car (untrack (lambda () (signal-get pair-sig))))))
                         (lambda (h _a _f)
                           `(box (direction row align center justify space-between height 40 padding (0 12) gap 12
                                  while-hover ((translate-x 4.0))
@@ -1396,9 +1396,7 @@
                                (text (font-size 12.0 weight 700 wrap none
                                       color ,(lambda ()
                                                (if (is-current-track? tr) NUNE-MAGENTA (ncol dark-sig 'muted))))
-                                     ,(if (< (+ idx 1) 10)
-                                          (string-append "0" (number->string (+ idx 1)))
-                                          (number->string (+ idx 1))))
+                                     ,(lambda () (format-track-num (car (signal-get pair-sig)))))
                                (text (font-size 14.0
                                       weight ,(lambda () (if (is-current-track? tr) 700 400))
                                       wrap none
