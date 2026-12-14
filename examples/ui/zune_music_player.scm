@@ -237,7 +237,46 @@
                                                0.68 0.82 0.60 0.48 0.74 0.52 0.35 0.22)))
          (search-buf      (make-text-buffer "" #f))
          (audio-handle    -1)
-         (status-bv       (make-bytevector 92 0)))
+         (status-bv       (make-bytevector 92 0))
+         (pivot-dir-sig   (make-signal 1.0)))
+
+    (define (pivot-rank sym)
+      (cond ((eq? sym 'quickplay) 0)
+            ((eq? sym 'collection) 1)
+            (else 2)))
+
+    (define (switch-view! next-sym)
+      (let ((cur (untrack (lambda () (signal-get view-sig)))))
+        (if (not (eq? cur next-sym))
+            (begin
+              (signal-set! pivot-dir-sig
+                (if (>= (pivot-rank next-sym) (pivot-rank cur)) 1.0 -1.0))
+              (signal-set! view-sig next-sym)))))
+
+    ;; Zune 4.8 Metro deceleration curve & tactile springs (skipped in headless 1-frame PNG)
+    (define zune-metro-decel '(transform tween 0.26 0.10 0.90 0.20 1.00))
+    (define zune-spring-snappy '(transform spring 460.0 30.0))
+    (define zune-spring-smooth '(transform spring 300.0 25.0))
+
+    (define (zune-enter dx dy sc tr)
+      (if live-fetch?
+          `(initial ((translate-x ,dx) (translate-y ,dy) (scale ,sc) (opacity 0.0))
+            animate ((translate-x 0.0) (translate-y 0.0) (scale 1.0) (opacity 1.0))
+            transition (,tr))
+          '()))
+
+    ;; Live 3-bar mini equalizer driven by FFmpeg PCM spectrum
+    (define (zune-mini-eq)
+      (canvas 20 18
+        (lambda (p _w _h)
+          (let* ((pl (signal-get playing-sig))
+                 (sp (signal-get spectrum-sig))
+                 (b0 (if pl (max 4.0 (* 16.0 (vector-ref sp 1))) 7.0))
+                 (b1 (if pl (max 5.0 (* 17.0 (vector-ref sp 5))) 13.0))
+                 (b2 (if pl (max 4.0 (* 16.0 (vector-ref sp 10))) 9.0)))
+            (painter-quad! p 2.0 (- 18.0 b0) 3.0 b0 #xFFFFFFFF 0.0)
+            (painter-quad! p 8.0 (- 18.0 b1) 3.0 b1 #xFFFFFFFF 0.0)
+            (painter-quad! p 14.0 (- 18.0 b2) 3.0 b2 #xFFFFFFFF 0.0)))))
 
     (define (current-track)
       (let* ((ts (signal-get tracks-sig))
@@ -275,17 +314,22 @@
                         (if (pair? lrc) (signal-set! lyrics-sig lrc))
                         (if (> cid 0) (signal-set! cover-id-sig cid))
                         (if (ui-media-available?)
-                            (let ((h (ui-audio-open url)))
-                              (if (> h 0)
-                                  (begin
-                                    (set! audio-handle h)
-                                    (ui-audio-set-volume h (untrack (lambda () (signal-get vol-sig))))
-                                    (signal-set! playing-sig #t)
-                                    (signal-set! status-sig
-                                      (string-append "Streaming · " (ncm-track-artist tr) " — " (ncm-track-title tr))))
-                                  (begin
-                                    (signal-set! playing-sig #f)
-                                    (signal-set! status-sig "Stream open failed (VIP or network restricted)"))))
+                            (if (and (string? url) (> (string-length url) 8))
+                                (let ((h (ui-audio-open url)))
+                                  (if (> h 0)
+                                      (begin
+                                        (set! audio-handle h)
+                                        (ui-audio-set-volume h (untrack (lambda () (signal-get vol-sig))))
+                                        (signal-set! playing-sig #t)
+                                        (signal-set! status-sig
+                                          (string-append "Streaming · " (ncm-track-artist tr) " — " (ncm-track-title tr))))
+                                      (begin
+                                        (signal-set! playing-sig #f)
+                                        (signal-set! status-sig "Stream open failed (network error)"))))
+                                (begin
+                                  (signal-set! playing-sig #f)
+                                  (signal-set! status-sig
+                                    (string-append "VIP / 版权受限，暂无免费音源 · " (ncm-track-title tr)))))
                             (signal-set! status-sig "Preview mode (FFmpeg not linked)"))))))
                 #f)))))
 
@@ -334,7 +378,7 @@
                               (signal-set! tracks-sig ts)
                               (signal-set! chart-name-sig (string-append "SEARCH · " q))
                               (signal-set! current-idx-sig 0)
-                              (signal-set! view-sig 'collection)
+                              (switch-view! 'collection)
                               (signal-set! status-sig
                                 (string-append "Found " (number->string (length ts)) " tracks for \"" q "\"")))
                             (signal-set! status-sig "No results (or network unreachable)"))))))
@@ -344,9 +388,12 @@
     ;; ---- Zune UI Building Blocks --------------------------------------
     (define (zune-pivot-item sym label)
       (pressable
-        (lambda (_) (signal-set! view-sig sym))
+        (lambda (_) (switch-view! sym))
         (lambda (h _a _f)
-          `(box (direction column gap 4 padding (0 4))
+          `(box (direction column gap 4 padding (0 4)
+                 while-hover ((translate-y -1.5))
+                 while-tap ((scale 0.96))
+                 transition (,zune-spring-snappy))
              (text (font-size 30.0 weight 300 wrap none
                     color ,(lambda ()
                              (cond
@@ -379,7 +426,9 @@
 
     ;; ---- View 1: quickplay (Metro Tile Wall + Search) -----------------
     (define (build-quickplay-view)
-      `(box (flex 1 direction column gap 20 padding (8 32 16 32))
+      (let ((dir (untrack (lambda () (signal-get pivot-dir-sig)))))
+      `(box (flex 1 direction column gap 20 padding (8 32 16 32)
+             ,@(zune-enter (* 42.0 dir) 0.0 1.0 zune-metro-decel))
          ;; Top Search & Chart Bar
          (box (direction row align center gap 12)
            (box (width 360 height 36 direction row align center padding (0 10)
@@ -392,7 +441,9 @@
               (lambda (h _a _f)
                 `(box (height 36 padding (0 18) align center justify center
                        bg ,ZUNE-ORANGE bg2 ,ZUNE-MAGENTA grad-dir 1
-                       while-tap ((scale 0.97)))
+                       while-hover ((scale 1.03))
+                       while-tap ((scale 0.96))
+                       transition (,zune-spring-snappy))
                    (text (font-size 12.0 weight 700 wrap none color #xFFFFFFFF)
                          "SEARCH 163"))))
            (box (flex 1))
@@ -409,21 +460,19 @@
                    "FEATURED · NOW SPINNING")
              ,(pressable
                 (lambda (_)
-                  (signal-set! view-sig 'nowplaying)
+                  (switch-view! 'nowplaying)
                   (if (not (untrack (lambda () (signal-get playing-sig))))
                       (play-track-at! (untrack (lambda () (signal-get current-idx-sig))))))
                 (lambda (h _a _f)
                   `(box (width 320 height 220 direction column justify space-between padding 20
                          bg ,ZUNE-ORANGE bg2 ,ZUNE-MAGENTA grad-dir 1
-                         while-tap ((scale 0.985)))
+                         ,@(zune-enter 0.0 14.0 0.96 zune-spring-smooth)
+                         while-hover ((scale 1.02) (translate-y -2.0))
+                         while-tap ((scale 0.975)))
                      (box (direction row justify space-between align center)
                        (text (font-size 11.0 weight 700 wrap none color #xFFFFFFCC)
                              "NETEASE CLOUD MUSIC")
-                       ,(canvas 20 18
-                 (lambda (p _w _h)
-                   (painter-quad! p 2.0 8.0 3.0 10.0 #xFFFFFFFF 0.0)
-                   (painter-quad! p 8.0 2.0 3.0 16.0 #xFFFFFFFF 0.0)
-                   (painter-quad! p 14.0 6.0 3.0 12.0 #xFFFFFFFF 0.0))))
+                       ,(zune-mini-eq))
                      (box (direction column gap 4)
                        (text (font-size 28.0 weight 300 wrap none color #xFFFFFFFF)
                              ,(lambda () (ncm-track-title (current-track))))
@@ -444,7 +493,10 @@
                             (lambda (_) (load-chart! cid lbl))
                             (lambda (h _a _f)
                               `(box (width 156 height 66 padding 10 direction column justify space-between
-                                     bg ,col while-tap ((scale 0.97)))
+                                     bg ,col
+                                     while-hover ((scale 1.03) (translate-y -2.0))
+                                     while-tap ((scale 0.96))
+                                     transition (,zune-spring-snappy))
                                  (text (font-size 13.0 weight 700 wrap none color #xFFFFFFFF) ,lbl)
                                  (text (font-size 10.0 weight 500 wrap none color #xFFFFFFCC) ,sub))))))
                       (list (list ncm-chart-hot      "热歌榜" "HOT 50"      #xED008CFF)
@@ -477,6 +529,9 @@
                         (lambda (_) (play-track-at! idx))
                         (lambda (h _a _f)
                           `(box (direction row align center justify space-between height 38 padding (0 12)
+                                 while-hover ((translate-x 4.0))
+                                 while-tap ((scale 0.99))
+                                 transition (,zune-spring-snappy)
                                  bg ,(lambda ()
                                        (cond
                                          ((= (signal-get current-idx-sig) idx) (zcol dark-sig 'surface-hi))
@@ -503,7 +558,7 @@
                                        ,(string-append (ncm-track-artist tr) " — " (ncm-track-album tr)))))
                              (text (font-size 12.0 wrap none
                                     color ,(lambda () (zcol dark-sig 'muted)))
-                                   ,(ncm-format-ms (ncm-track-duration-ms tr))))))))))))))
+                                   ,(ncm-format-ms (ncm-track-duration-ms tr)))))))))))))))
 
     ;; ---- View 2: collection (Classic Zune 3-Column Browser) -----------
     (define (build-collection-view)
@@ -527,12 +582,14 @@
                               (string=? sel (ncm-track-artist tr)))
                           (loop (cdr xs) (+ i 1) (cons (cons i tr) acc))
                           (loop (cdr xs) (+ i 1) acc)))))))))
-      `(box (flex 1 direction row gap 24 padding (8 32 16 32))
-         ;; Column 1: ARTISTS
-         (box (width 190 direction column gap 8)
+      (let ((dir (untrack (lambda () (signal-get pivot-dir-sig)))))
+      `(box (flex 1 direction row gap 24 padding (12 32 16 32) clip #t
+             ,@(zune-enter (* 48.0 dir) 0.0 1.0 zune-metro-decel))
+         ;; Column 1: ARTISTS (scrollable)
+         (box (width 190 direction column gap 8 clip #t)
            (text (font-size 11.0 weight 700 wrap none color ,(lambda () (zcol dark-sig 'muted)))
                  "ARTISTS")
-           (box (flex 1 direction column gap 2 clip #t)
+           (box (flex 1 direction column gap 2 scroll #t clip #t)
              ,(ui-for unique-artists
                 (lambda (a) a)
                 (lambda (a-sig)
@@ -577,17 +634,19 @@
                                     (lambda (h _a _f)
                                       `(box (width 116 height 116 padding 10 direction column justify end
                                              bg ,(zune-accent-for-idx idx)
-                                             while-tap ((scale 0.96)))
+                                             ,@(zune-enter 0.0 10.0 0.94 zune-spring-snappy)
+                                             while-hover ((scale 1.04) (translate-y -3.0))
+                                             while-tap ((scale 0.95)))
                                          (text (font-size 12.0 weight 700 wrap none color #xFFFFFFFF)
                                                ,(ncm-track-album tr))
                                          (text (font-size 10.0 wrap none color #xFFFFFFCC)
                                                ,(ncm-track-artist tr)))))))
                               row)))))))
-         ;; Column 3: SONGS
-         (box (flex 1 direction column gap 8)
+         ;; Column 3: SONGS (scrollable)
+         (box (flex 1 direction column gap 8 clip #t)
            (text (font-size 11.0 weight 700 wrap none color ,(lambda () (zcol dark-sig 'muted)))
                  ,(lambda () (string-append "SONGS · " (signal-get chart-name-sig))))
-           (box (flex 1 direction column gap 2 clip #t)
+           (box (flex 1 direction column gap 2 scroll #t clip #t)
              ,(ui-for filtered-tracks
                 (lambda (p) (ncm-track-id (cdr p)))
                 (lambda (pair-sig)
@@ -597,13 +656,16 @@
                     (pressable
                       (lambda (_) (play-track-at! idx))
                       (lambda (h _a _f)
-                        `(box (direction row align center justify space-between height 34 padding (0 10)
+                        `(box (direction row align center justify space-between height 34 padding (0 10) gap 12
+                               while-hover ((translate-x 4.0))
+                               while-tap ((scale 0.99))
+                               transition (,zune-spring-snappy)
                                bg ,(lambda ()
                                      (cond
                                        ((= (signal-get current-idx-sig) idx) (zcol dark-sig 'surface-hi))
                                        ((signal-get h) (zcol dark-sig 'hover))
                                        (else 0))))
-                           (box (direction row align center gap 10)
+                           (box (flex 1 direction row align center gap 10 clip #t)
                              (text (font-size 13.0
                                     weight ,(lambda () (if (= (signal-get current-idx-sig) idx) 700 400))
                                     wrap none
@@ -613,22 +675,27 @@
                                                  (zcol dark-sig 'text))))
                                    ,(ncm-track-title tr))
                              (text (font-size 11.0 wrap none color ,(lambda () (zcol dark-sig 'muted)))
-                                   ,(ncm-track-artist tr)))
+                                   ,(string-append "— " (ncm-track-artist tr))))
                            (text (font-size 11.0 wrap none color ,(lambda () (zcol dark-sig 'muted)))
-                                 ,(ncm-format-ms (ncm-track-duration-ms tr)))))))))))))
+                                 ,(ncm-format-ms (ncm-track-duration-ms tr))))))))))))))
 
     ;; ---- View 3: now playing (Kinetic Stage + Spectrum + Synced LRC) --
     (define (build-now-playing-view)
-      `(box (flex 1 direction row gap 32 padding (12 36 16 36) align center)
+      (let ((dir (untrack (lambda () (signal-get pivot-dir-sig)))))
+      `(box (flex 1 direction row gap 40 padding (24 44 24 44) align center clip #t
+             ,@(zune-enter (* 48.0 dir) 0.0 1.0 zune-metro-decel))
          ;; Left: Album Art + Live 16-Band FFmpeg PCM Spectrum Visualizer
-         (box (width 300 direction column gap 16)
-           (box (width 260 height 260
-                 shadow-color #x00000066 shadow-blur 24.0 shadow-oy 10.0)
-             ,(zune-cover-tile 260 (lambda () (untrack current-track))))
+         (box (width 300 direction column gap 18
+               ,@(zune-enter 0.0 16.0 0.94 zune-spring-smooth))
+           (box (width 300 height 300
+                 shadow-color #x00000066 shadow-blur 24.0 shadow-oy 10.0
+                 while-hover ((scale 1.02))
+                 transition (,zune-spring-smooth))
+             ,(zune-cover-tile 300 (lambda () (untrack current-track))))
            (box (direction column gap 6)
              (text (font-size 10.0 weight 700 wrap none color ,(lambda () (zcol dark-sig 'muted)))
                    "LIVE SPECTRUM · LIBAVCODEC PCM")
-             ,(canvas 260 54
+             ,(canvas 300 60
                 (lambda (p w h)
                   (let ((spec (signal-get spectrum-sig))
                         (bar-w (/ (- w 30.0) 16.0)))
@@ -643,11 +710,11 @@
                             (loop (+ i 1))))))))))
 
          ;; Right: Giant Zune Typography + Live Synced Lyrics
-         (box (flex 1 direction column gap 14)
-           (box (direction column gap 4)
+         (box (flex 1 direction column gap 16 clip #t)
+           (box (direction column gap 6)
              (text (font-size 11.0 weight 700 wrap none color ,ZUNE-ORANGE)
                    "NOW PLAYING · MUSIC.163.COM")
-             (text (font-size 40.0 weight 300 wrap none
+             (text (font-size 42.0 weight 300 wrap none
                     color ,(lambda () (zcol dark-sig 'text)))
                    ,(lambda () (ncm-track-title (current-track))))
              (text (font-size 16.0 weight 500 wrap none
@@ -656,9 +723,9 @@
                                               "  ·  "
                                               (ncm-track-album (current-track))))))
            ;; Orangenta Divider Bar
-           (box (width 140 height 3 bg ,ZUNE-ORANGE bg2 ,ZUNE-MAGENTA grad-dir 1))
-           ;; Synced LRC Lyrics
-           (box (flex 1 direction column gap 8 padding (8 0))
+           (box (width 160 height 3 bg ,ZUNE-ORANGE bg2 ,ZUNE-MAGENTA grad-dir 1))
+           ;; Synced LRC Lyrics (reactive highlight follows pos-sec-sig)
+           (box (direction column gap 10 padding (10 0))
              (text (font-size 10.0 weight 700 wrap none color ,(lambda () (zcol dark-sig 'muted)))
                    "LYRICS")
              ,(ui-for
@@ -668,7 +735,7 @@
                            (active (ncm-lyric-at-time lrc (signal-get pos-sec-sig)))
                            (start (max 0 (- active 2))))
                       (let loop ((xs lrc) (i 0) (acc '()))
-                        (if (or (null? xs) (>= i (+ start 6)))
+                        (if (or (null? xs) (>= i (+ start 7)))
                             (reverse acc)
                             (if (>= i start)
                                 (loop (cdr xs) (+ i 1)
@@ -676,15 +743,15 @@
                                 (loop (cdr xs) (+ i 1) acc)))))))
                 (lambda (row) (car row))
                 (lambda (row-sig)
-                  (let* ((r (untrack (lambda () (signal-get row-sig))))
-                         (active? (cadr r))
-                         (line-txt (list-ref r 2)))
-                    `(text (font-size ,(if active? 18.0 14.0)
-                            weight ,(if active? 600 400)
+                  `(box (,@(zune-enter 0.0 10.0 1.0 zune-metro-decel))
+                     (text (font-size ,(lambda () (if (cadr (signal-get row-sig)) 21.0 15.0))
+                            weight ,(lambda () (if (cadr (signal-get row-sig)) 700 400))
                             wrap none
                             color ,(lambda ()
-                                     (if active? ZUNE-MAGENTA (zcol dark-sig 'muted))))
-                           ,line-txt))))))))
+                                     (if (cadr (signal-get row-sig))
+                                         ZUNE-MAGENTA
+                                         (zcol dark-sig 'muted))))
+                           ,(lambda () (list-ref (signal-get row-sig) 2)))))))))))
 
     ;; ---- Persistent Zune Bottom Transport Bar -------------------------
     (define (build-transport-bar)
@@ -719,11 +786,7 @@
            (box (width 300 direction row align center gap 12)
              (box (width 42 height 42 align center justify center
                    bg ,ZUNE-ORANGE bg2 ,ZUNE-MAGENTA grad-dir 1)
-               ,(canvas 20 18
-                 (lambda (p _w _h)
-                   (painter-quad! p 2.0 8.0 3.0 10.0 #xFFFFFFFF 0.0)
-                   (painter-quad! p 8.0 2.0 3.0 16.0 #xFFFFFFFF 0.0)
-                   (painter-quad! p 14.0 6.0 3.0 12.0 #xFFFFFFFF 0.0))))
+               ,(zune-mini-eq))
              (box (flex 1 direction column gap 2 clip #t)
                (text (font-size 14.0 weight 600 wrap none
                       color ,(lambda () (zcol dark-sig 'text)))
@@ -743,7 +806,10 @@
                                   (else (loop (cdr xs) (cons (car xs) acc))))))
                         (signal-set! liked-ids-sig (cons tid cur)))))
                 (lambda (h _a _f)
-                  `(box (width 28 height 28 align center justify center)
+                  `(box (width 28 height 28 align center justify center
+                         while-hover ((scale 1.15))
+                         while-tap ((scale 0.85))
+                         transition (,zune-spring-snappy))
                      (text (font-size 16.0 weight 700 wrap none
                             color ,(lambda ()
                                      (if (memv (ncm-track-id (current-track)) (signal-get liked-ids-sig))
@@ -772,7 +838,9 @@
                          bg ,(lambda () (if (signal-get h) ZUNE-MAGENTA 0))
                          border-width 2.0
                          border-color ,(lambda () (if (signal-get playing-sig) ZUNE-MAGENTA (zcol dark-sig 'text)))
-                         while-tap ((scale 0.92)))
+                         while-hover ((scale 1.07))
+                         while-tap ((scale 0.90))
+                         transition (,zune-spring-snappy))
                      ,(canvas 18 18
                         (lambda (p _w _h)
                           (let ((col (if (signal-get h) #xFFFFFFFF (zcol dark-sig 'text))))
@@ -871,7 +939,7 @@
            height ,(lambda () (vector-ref (signal-get window-size-signal) 1))
            direction column bg ,(lambda () (zcol dark-sig 'bg)))
        ;; Top Zune Header: Wordmark + Lowercase Panorama Pivot + Theme Toggle
-       (box (direction row align center justify space-between padding (18 32 10 32))
+       (box (height 72 direction row align center justify space-between padding (14 32 8 32) clip #t)
          (box (direction row align center gap 28)
            ;; Zune Gem Accent + Wordmark
            (box (direction row align center gap 8)
@@ -889,13 +957,18 @@
             (lambda (h _a _f)
               `(box (height 28 padding (0 12) align center justify center
                      bg ,(lambda () (if (signal-get h) (zcol dark-sig 'hover) (zcol dark-sig 'surface)))
-                     border-width 1.0 border-color ,(lambda () (zcol dark-sig 'border)))
+                     border-width 1.0 border-color ,(lambda () (zcol dark-sig 'border))
+                     while-hover ((scale 1.03))
+                     while-tap ((scale 0.96))
+                     transition (,zune-spring-snappy))
                  (text (font-size 11.0 weight 700 wrap none
                         color ,(lambda () (zcol dark-sig 'text)))
                        ,(lambda () (if (signal-get dark-sig) "LIGHT CANVAS" "DARK CANVAS")))))))
 
-       ;; Active Pivot Body (clipped flex container pinning transport bar to bottom)
-       (box (flex 1 direction column clip #t)
+       ;; Active Pivot Body (exact height = window - header(72) - transport(78))
+       (box (height ,(lambda ()
+                       (max 240.0 (- (vector-ref (signal-get window-size-signal) 1) 150.0)))
+             direction column clip #t)
          ,(ui-show (make-computed (lambda () (eq? (signal-get view-sig) 'quickplay)))
             build-quickplay-view)
          ,(ui-show (make-computed (lambda () (eq? (signal-get view-sig) 'collection)))
