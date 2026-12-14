@@ -19,6 +19,8 @@
     ((npl ui primitives) "lib/npl/ui/primitives.sld")
     ((npl ui components) "lib/npl/ui/components.sld")
     ((npl ui inspector) "lib/npl/ui/inspector.sld")
+    ((npl ui automation) "lib/npl/ui/automation.sld")
+    ((npl ui music netease) "lib/npl/ui/music/netease.sld")
     ((npl ui ds material3) "lib/npl/ui/ds/material3.sld")
     ((npl ui ds fluent2) "lib/npl/ui/ds/fluent2.sld")
     ((npl ui ds carbon) "lib/npl/ui/ds/carbon.sld")
@@ -32,6 +34,7 @@
     (hello-window "examples/ui/hello_window.scm")
     (studio-showcase "examples/ui/studio_showcase.scm")
     (design-systems-showcase "examples/ui/design_systems_showcase.scm")
+    (zune-music-player "examples/ui/zune_music_player.scm")
     (log-viewer "examples/ui/log_viewer.scm")
     (code-editor "examples/ui/code_editor.scm")
     (liquid-glass "examples/ui/liquid_glass.scm")
@@ -42,6 +45,7 @@
     (vector-playground "examples/ui/vector_playground.scm")
     (bench-10k-quads "examples/ui/bench_10k_quads.scm"))
   (tests
+    "tests/unit/ui_automation_test.scm"
     "tests/unit/ui_corner_style_test.scm"
     "tests/unit/ui_cursor_test.scm"
     "tests/unit/ui_design_systems_test.scm"

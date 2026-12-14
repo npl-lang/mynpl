@@ -167,6 +167,7 @@
 
 ;; ---- Theme Resolver ---------------------------------------------------
 (define (apply-ds-theme! ds mode)
+  (scene-corner-style! (if (eq? ds 'apple) 'continuous 'circular))
   (set-theme!
     (cond
       ((eq? ds 'm3)      (if (eq? mode 'light) m3-light-theme m3-dark-theme))
@@ -998,7 +999,7 @@
              (if (string=? (cadr rest) "gallery") 'gallery 'workspace)
              png-path))
       ((string=? (car rest) "--light")
-       (loop (cdr rest) ds 'light page png-path))
+       (loop (cddr rest) ds 'light page png-path))
       ((and (string=? (car rest) "--headless-png") (pair? (cdr rest)))
        (loop (cddr rest) ds mode page (cadr rest)))
       (else
