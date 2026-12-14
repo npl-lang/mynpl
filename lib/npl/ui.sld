@@ -84,8 +84,10 @@
                      (tlen (bv-ref-u32-le ev-bv (+ o 28))))
                 (cond
                   ((= type EVT-CLOSE) (set! closed? #t))
-                  ((or (= type EVT-RESIZE) (= type EVT-FOCUS) (= type EVT-WAKE))
+                  ((or (= type EVT-RESIZE) (= type EVT-FOCUS))
                    (scene-dirty-set! #t))
+                  ((= type EVT-WAKE)
+                   #f)
                   ((= type EVT-MOUSE-MOVE)
                    (set-car! mx-box f0)
                    (set-car! my-box f1)
@@ -122,12 +124,15 @@
     ;; One frame tick shared by the interactive and headless loops.
     ;; Returns -1 when the window closed, 1 when a frame was submitted, and 0
     ;; when the frame was idle (no dirty state).
+    (define last-submit-failed? #f)
+
     (define (ui-tick! h sr dl ev-bv tx-bv info-bv mx-box my-box last-appearance
                       last-cursor)
       (let* ((active-anims (ui-scene-tick (/ 1.0 120.0)))
              (_ (if (> active-anims 0) (scene-dirty-set! #t)))
              (dirty (scene-dirty?))
-             (timeout (cond (dirty 0)
+             (timeout (cond (last-submit-failed? 16)
+                            (dirty 0)
                             ((> active-anims 0) 8)
                             (else 500)))
              (cnt (ui-window-poll h timeout ev-bv tx-bv)))
@@ -167,9 +172,11 @@
                                                     (draw-list-length dl))
                                    0)
                                 (begin
+                                  (set! last-submit-failed? #f)
                                   (scene-dirty-set! #f)
                                   1)
                                 (begin
+                                  (set! last-submit-failed? #t)
                                   (scene-dirty-set! #t)
                                   0)))
                           (begin

@@ -74,6 +74,11 @@ void npl_ui_eq_push(NplUiEventQueue *q, const NplUiEvent *ev,
             pthread_mutex_unlock(mtx);
             return;
         }
+        if (ev->type == NPL_UI_EVT_WAKE &&
+            last->type == NPL_UI_EVT_WAKE) {
+            pthread_mutex_unlock(mtx);
+            return;
+        }
     }
 
     if (q->count >= NPL_UI_EVENT_QUEUE_CAP) {

@@ -44,6 +44,7 @@ struct NplUiPlatformWindow {
     float scale;
     NplUiLiveResizeFn live_cb;
     void *live_userdata;
+    volatile int wake_pending;
 };
 
 static uint32_t macos_mods(NSEventModifierFlags flags)
@@ -169,6 +170,9 @@ static int32_t macos_event_keycode(NSEvent *event, NSUInteger mods)
 - (void)windowDidBecomeKey:(NSNotification *)notification
 {
     (void)notification;
+    if (owner && owner->window && owner->view) {
+        [owner->window makeFirstResponder:owner->view];
+    }
     if (eq) {
         NplUiEvent ev;
         memset(&ev, 0, sizeof(ev));
@@ -268,9 +272,11 @@ static int32_t macos_event_keycode(NSEvent *event, NSUInteger mods)
     ev.type = NPL_UI_EVT_MOUSE_WHEEL;
     ev.mods = macos_mods([event modifierFlags]);
     ev.a = 0;
-    ev.b = [event hasPreciseScrollingDeltas] ? 1 : 0;
-    ev.f0 = (float)[event scrollingDeltaX];
-    ev.f1 = (float)[event scrollingDeltaY];
+    BOOL precise = [event hasPreciseScrollingDeltas];
+    float mult = precise ? 1.0f : 18.0f;
+    ev.b = precise ? 1 : 0;
+    ev.f0 = (float)[event scrollingDeltaX] * mult;
+    ev.f1 = (float)[event scrollingDeltaY] * mult;
     npl_ui_eq_push(eq, &ev, NULL, 0);
 }
 
@@ -385,8 +391,13 @@ NplUiPlatformWindow *npl_ui_platform_create_window(
         CGFloat sc;
 
         if (![NSThread isMainThread]) return NULL;
+        static BOOL g_app_launched = NO;
         [NSApplication sharedApplication];
         [NSApp setActivationPolicy:NSApplicationActivationPolicyRegular];
+        if (!g_app_launched) {
+            [NSApp finishLaunching];
+            g_app_launched = YES;
+        }
 
         win = (NplUiPlatformWindow *)calloc(1, sizeof(*win));
         if (!win) return NULL;
@@ -473,14 +484,19 @@ void npl_ui_platform_get_size(NplUiPlatformWindow *win, int *out_w, int *out_h,
 
 void npl_ui_platform_poll_events(NplUiPlatformWindow *win)
 {
-    (void)win;
+    if (win) {
+        __atomic_store_n(&win->wake_pending, 0, __ATOMIC_RELEASE);
+    }
     @autoreleasepool {
         NSEvent *e;
-        while ((e = [NSApp nextEventMatchingMask:NSEventMaskAny
+        int drained = 0;
+        while (drained < 256 &&
+               (e = [NSApp nextEventMatchingMask:NSEventMaskAny
                                        untilDate:[NSDate distantPast]
                                           inMode:NSDefaultRunLoopMode
                                          dequeue:YES]) != nil) {
             [NSApp sendEvent:e];
+            drained++;
         }
         [NSApp updateWindows];
     }
@@ -504,6 +520,11 @@ void npl_ui_platform_wait_events(NplUiPlatformWindow *win, int timeout_ms)
 void npl_ui_platform_wake(NplUiPlatformWindow *win)
 {
     NplUiEventQueue *eq = win ? win->eq : NULL;
+    if (win) {
+        if (__atomic_exchange_n(&win->wake_pending, 1, __ATOMIC_ACQ_REL) != 0) {
+            return;
+        }
+    }
     dispatch_async(dispatch_get_main_queue(), ^{
         if (eq) {
             NplUiEvent ev;
