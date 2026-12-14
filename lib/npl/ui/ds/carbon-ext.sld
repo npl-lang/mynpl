@@ -128,43 +128,43 @@
                                    ,lbl)))))))
                 items)))
 
-    ;; ---- Carbon Dropdown (0px sharp single-select) -------------------
+    ;; ---- Carbon Dropdown (0px sharp floating single-select) ----------
     (define (carbon-dropdown label options selected-sig)
-      (disclosure #f
-        (lambda (open-sig toggle!)
-          `(box (direction column gap 4)
-             (text (font-size 11.0 weight 500 wrap none color ,(lambda () (theme-token 'text-muted)))
-                   ,label)
-             ,(pressable (lambda (_) (toggle!))
-                (lambda (h a f)
-                  `(box (direction row align center justify space-between height 36 padding (0 12)
-                         radius 0.0
-                         bg ,(lambda () (if (signal-get h) (theme-token 'surface-hover) (theme-token 'surface-alt)))
-                         border-width 1.0 border-color ,(lambda () (theme-token 'border-strong)))
-                     (text (font-size 13.0 wrap none color ,(lambda () (theme-token 'text)))
-                           ,(lambda () (signal-get selected-sig)))
-                     ,(ui-icon (lambda () (if (signal-get open-sig) 2 3))
-                               13 (lambda () (theme-token 'text))))))
-             ,(ui-show open-sig
-                (lambda ()
-                  `(box (direction column radius 0.0
-                         bg ,(lambda () (theme-token 'surface-alt))
-                         border-width 1.0 border-color ,(lambda () (theme-token 'border-strong)))
-                     ,@(map (lambda (opt)
-                              (pressable
-                                (lambda (_)
-                                  (signal-set! selected-sig opt)
-                                  (signal-set! open-sig #f))
-                                (lambda (h a f)
-                                  `(box (height 34 padding (0 12) justify center radius 0.0
-                                         bg ,(lambda ()
-                                               (cond
-                                                 ((equal? (signal-get selected-sig) opt) (theme-token 'surface-active))
-                                                 ((signal-get h) (theme-token 'surface-hover))
-                                                 (else 0))))
-                                     (text (font-size 13.0 wrap none color ,(lambda () (theme-token 'text)))
-                                           ,opt)))))
-                            options))))))))
+      (let ((open-sig (make-signal #f)))
+        `(box (direction column gap 4)
+           (text (font-size 11.0 weight 500 wrap none color ,(lambda () (theme-token 'text-muted)))
+                 ,label)
+           ,(anchored-overlay open-sig
+              (lambda (_o toggle!)
+                (pressable (lambda (_) (toggle!))
+                  (lambda (h a f)
+                    `(box (direction row align center justify space-between height 36 padding (0 12)
+                           radius 0.0
+                           bg ,(lambda () (if (signal-get h) (theme-token 'surface-hover) (theme-token 'surface-alt)))
+                           border-width 1.0 border-color ,(lambda () (theme-token 'border-strong)))
+                       (text (font-size 13.0 wrap none color ,(lambda () (theme-token 'text)))
+                             ,(lambda () (signal-get selected-sig)))
+                       ,(ui-icon (lambda () (if (signal-get open-sig) 2 3))
+                                 13 (lambda () (theme-token 'text)))))))
+              (lambda (close!)
+                `(box (direction column min-width 200 radius 0.0
+                       bg ,(lambda () (theme-token 'surface-alt))
+                       border-width 1.0 border-color ,(lambda () (theme-token 'border-strong)))
+                   ,@(map (lambda (opt)
+                            (pressable
+                              (lambda (_)
+                                (signal-set! selected-sig opt)
+                                (close!))
+                              (lambda (h a f)
+                                `(box (height 34 padding (0 12) justify center radius 0.0
+                                       bg ,(lambda ()
+                                             (cond
+                                               ((equal? (signal-get selected-sig) opt) (theme-token 'surface-active))
+                                               ((signal-get h) (theme-token 'surface-hover))
+                                               (else 0))))
+                                   (text (font-size 13.0 wrap none color ,(lambda () (theme-token 'text)))
+                                         ,opt)))))
+                          options)))))))
 
     ;; ---- Carbon MultiSelect (0px multi-check dropdown + count pill) --
     (define (carbon-multi-select label options selected-list-sig)
@@ -177,44 +177,44 @@
                                    ((equal? (car r) opt) (loop (cdr r) acc))
                                    (else (loop (cdr r) (cons (car r) acc))))))
               (signal-set! selected-list-sig (cons opt cur)))))
-      (disclosure #f
-        (lambda (open-sig toggle!)
-          `(box (direction column gap 4)
-             (text (font-size 11.0 weight 500 wrap none color ,(lambda () (theme-token 'text-muted)))
-                   ,label)
-             ,(pressable (lambda (_) (toggle!))
-                (lambda (h a f)
-                  `(box (direction row align center justify space-between height 36 padding (0 12)
-                         radius 0.0 bg ,(lambda () (theme-token 'surface-alt))
-                         border-width 1.0 border-color ,(lambda () (theme-token 'border-strong)))
-                     (box (direction row align center gap 8)
-                       (box (height 20 padding (0 6) radius 10.0 align center justify center
-                             bg ,(lambda () (theme-token 'text)))
-                         (text (font-size 11.0 weight 700 wrap none color ,(lambda () (theme-token 'bg)))
-                               ,(lambda () (number->string (length (signal-get selected-list-sig))))))
-                       (text (font-size 13.0 wrap none color ,(lambda () (theme-token 'text)))
-                             "selected"))
-                     ,(ui-icon (lambda () (if (signal-get open-sig) 2 3))
-                               13 (lambda () (theme-token 'text))))))
-             ,(ui-show open-sig
-                (lambda ()
-                  `(box (direction column radius 0.0
-                         bg ,(lambda () (theme-token 'surface-alt))
-                         border-width 1.0 border-color ,(lambda () (theme-token 'border-strong)))
-                     ,@(map (lambda (opt)
-                              (pressable (lambda (_) (toggle-opt! opt))
-                                (lambda (h a f)
-                                  (let ((sel? (lambda () (and (member opt (signal-get selected-list-sig)) #t))))
-                                    `(box (direction row align center gap 8 height 32 padding (0 12) radius 0.0
-                                           bg ,(lambda () (if (signal-get h) (theme-token 'surface-hover) 0)))
-                                       (box (width 14 height 14 radius 0.0 align center justify center
-                                             bg ,(lambda () (if (sel?) (theme-token 'text) 0))
-                                             border-width 1.0 border-color ,(lambda () (theme-token 'text)))
-                                         ,(ui-show (make-computed sel?)
-                                            (lambda () (ui-icon 5 10 (lambda () (theme-token 'bg))))))
-                                       (text (font-size 13.0 wrap none color ,(lambda () (theme-token 'text)))
-                                             ,opt))))))
-                            options))))))))
+      (let ((open-sig (make-signal #f)))
+        `(box (direction column gap 4)
+           (text (font-size 11.0 weight 500 wrap none color ,(lambda () (theme-token 'text-muted)))
+                 ,label)
+           ,(anchored-overlay open-sig
+              (lambda (_o toggle!)
+                (pressable (lambda (_) (toggle!))
+                  (lambda (h a f)
+                    `(box (direction row align center justify space-between height 36 padding (0 12)
+                           radius 0.0 bg ,(lambda () (theme-token 'surface-alt))
+                           border-width 1.0 border-color ,(lambda () (theme-token 'border-strong)))
+                       (box (direction row align center gap 8)
+                         (box (height 20 padding (0 6) radius 10.0 align center justify center
+                               bg ,(lambda () (theme-token 'text)))
+                           (text (font-size 11.0 weight 700 wrap none color ,(lambda () (theme-token 'bg)))
+                                 ,(lambda () (number->string (length (signal-get selected-list-sig))))))
+                         (text (font-size 13.0 wrap none color ,(lambda () (theme-token 'text)))
+                               "selected"))
+                       ,(ui-icon (lambda () (if (signal-get open-sig) 2 3))
+                                 13 (lambda () (theme-token 'text)))))))
+              (lambda (_close!)
+                `(box (direction column min-width 200 radius 0.0
+                       bg ,(lambda () (theme-token 'surface-alt))
+                       border-width 1.0 border-color ,(lambda () (theme-token 'border-strong)))
+                   ,@(map (lambda (opt)
+                            (pressable (lambda (_) (toggle-opt! opt))
+                              (lambda (h a f)
+                                (let ((sel? (lambda () (and (member opt (signal-get selected-list-sig)) #t))))
+                                  `(box (direction row align center gap 8 height 32 padding (0 12) radius 0.0
+                                         bg ,(lambda () (if (signal-get h) (theme-token 'surface-hover) 0)))
+                                     (box (width 14 height 14 radius 0.0 align center justify center
+                                           bg ,(lambda () (if (sel?) (theme-token 'text) 0))
+                                           border-width 1.0 border-color ,(lambda () (theme-token 'text)))
+                                       ,(ui-show (make-computed sel?)
+                                          (lambda () (ui-icon 5 10 (lambda () (theme-token 'bg))))))
+                                     (text (font-size 13.0 wrap none color ,(lambda () (theme-token 'text)))
+                                           ,opt))))))
+                          options)))))))
 
     ;; ---- Carbon Date Picker (0px sharp calendar grid) ----------------
     (define (carbon-date-picker month-label selected-day-sig . opt-days)

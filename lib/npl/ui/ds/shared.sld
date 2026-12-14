@@ -183,7 +183,14 @@
                                          (let ((h (vector-ref (signal-get window-size-signal) 1)))
                                            (if (> h 0.0) h 760.0)))
                                direction ,dir justify ,just align ,aln bg ,scrim)
-                        ,(content-fn)))))
+                        (box (initial ((opacity 0.0)
+                                       (translate-x ,(cond ((eq? edge 'left) -24.0)
+                                                           ((eq? edge 'right) 24.0)
+                                                           (else 0.0)))
+                                       (translate-y ,(if (eq? edge 'bottom) 24.0 0.0)))
+                              animate ((opacity 1.0) (translate-x 0.0) (translate-y 0.0))
+                              transition ((transform 'spring 420.0 34.0)))
+                          ,(content-fn))))))
               (node-prop-set! node 'focusable #t)
               (node-prop-set! node 'on-key-down
                 (lambda (ev)
@@ -194,30 +201,31 @@
                       #f)))
               node)))))
 
-    ;; Hover-activated tooltip wrapper.
+    ;; Hover-activated tooltip wrapper rendered in a top-layer floating portal.
     (define (ds-tooltip-wrap trigger-vnode tip-text bg-fn fg-fn radius corner-style-sym)
       (let ((hover-sig (make-signal #f)))
-        `(box (direction column gap 4 align start)
-           ,(pressable #f
+        (anchored-overlay hover-sig
+          (lambda (_open _toggle!)
+            (pressable #f
               (lambda (h a f)
                 (create-effect (lambda () (signal-set! hover-sig (signal-get h))))
-                trigger-vnode))
-           ,(ui-show hover-sig
-              (lambda ()
-                `(box (padding (4 8) radius ,radius corner-style ,corner-style-sym
-                       bg ,bg-fn shadow-color #x00000055 shadow-blur 8.0 shadow-oy 2.0)
-                   (text (font-size 11.0 weight 500 wrap none color ,fg-fn)
-                         ,tip-text)))))))
+                trigger-vnode)))
+          (lambda (_close!)
+            `(box (padding (4 8) radius ,radius corner-style ,corner-style-sym
+                   bg ,bg-fn shadow-color #x00000055 shadow-blur 8.0 shadow-oy 2.0)
+               (text (font-size 11.0 weight 500 wrap none color ,fg-fn)
+                     ,tip-text)))
+          'top-start 6.0 #f)))
 
-    ;; Click-activated disclosure popover wrapper.
+    ;; Click-activated floating popover wrapper rendered in a top-layer portal.
     (define (ds-popover-wrap trigger-fn panel-fn)
-      (disclosure #f
-        (lambda (open-sig toggle!)
-          `(box (direction column gap 6 align start)
-             ,(trigger-fn toggle! open-sig)
-             ,(ui-show open-sig
-                (lambda ()
-                  (panel-fn (lambda () (signal-set! open-sig #f)))))))))
+      (let ((open-sig (make-signal #f)))
+        (anchored-overlay open-sig
+          (lambda (o toggle!)
+            (trigger-fn toggle! o))
+          (lambda (close!)
+            (panel-fn close!))
+          'bottom-start 6.0 #t)))
     ;; Accepts either a text-buffer or a string signal and returns a text-buffer.
     (define (ds-ensure-text-buffer x)
       (if (text-buffer? x)

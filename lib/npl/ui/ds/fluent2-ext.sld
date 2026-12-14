@@ -139,62 +139,61 @@
                              (cons (ui-icon 1 12 (lambda () (theme-token 'text-muted)))
                                    (cons node acc)))))))))
 
-    ;; ---- Fluent 2 Combobox (Filterable input + dropdown list) --------
+    ;; ---- Fluent 2 Combobox (Filterable input + floating dropdown) ----
     (define (fluent-combobox options selected-sig placeholder)
-      (let ((query-sig (make-signal "")))
-        (disclosure #f
-          (lambda (open-sig toggle!)
-            `(box (direction column gap 4)
-               (box (direction column radius 4.0 clip #t
-                     bg ,(lambda () (theme-token 'surface-alt))
-                     border-width 1.0 border-color ,(lambda () (theme-token 'border)))
-                 (box (direction row align center height 32 padding (0 6 0 4))
-                   (box (flex 1)
-                     ,(ui-text-input (ds-ensure-text-buffer query-sig) placeholder #t))
-                   ,(pressable (lambda (_) (toggle!))
-                      (lambda (h a f)
-                        `(box (width 24 height 24 align center justify center radius 4.0
-                               bg ,(lambda () (if (signal-get h) (theme-token 'surface-hover) 0)))
-                           ,(ui-icon (lambda () (if (signal-get open-sig) 2 3))
-                                     12 (lambda () (theme-token 'text-muted)))))))
-                 (box (height 2 bg ,(lambda () (theme-token 'border)))))
-               ,(ui-show open-sig
-                  (lambda ()
-                    `(box (direction column padding 4 radius 4.0
-                           bg ,(lambda () (theme-token 'surface-elevated))
-                           border-width 1.0 border-color ,(lambda () (theme-token 'border))
-                           shadow-color #x00000055 shadow-blur 12.0 shadow-oy 4.0)
-                       ,@(let ((q (signal-get query-sig)))
-                           (let ((filtered
-                                  (let loop ((r options) (acc '()))
-                                    (if (null? r)
-                                        (reverse acc)
-                                        (if (ds-string-contains-ci? (car r) q)
-                                            (loop (cdr r) (cons (car r) acc))
-                                            (loop (cdr r) acc))))))
-                             (if (null? filtered)
-                                 (list `(box (padding (6 8))
-                                          (text (font-size 12.0 color ,(lambda () (theme-token 'text-muted)))
-                                                "No matching options")))
-                                 (map (lambda (opt)
-                                        (pressable
-                                          (lambda (_)
-                                            (signal-set! selected-sig opt)
-                                            (signal-set! query-sig opt)
-                                            (signal-set! open-sig #f))
-                                          (lambda (h a f)
-                                            `(box (direction row align center justify space-between
-                                                   height 30 padding (0 8) radius 4.0
-                                                   bg ,(lambda ()
-                                                         (if (signal-get h) (theme-token 'surface-hover) 0)))
-                                               (text (font-size 13.0 wrap none
-                                                      color ,(lambda () (theme-token 'text)))
-                                                     ,opt)
-                                               ,(ui-show (make-computed
-                                                           (lambda () (equal? (signal-get selected-sig) opt)))
-                                                  (lambda ()
-                                                    (ui-icon 5 12 (lambda () (theme-token 'brand-fg)))))))))
-                                      filtered))))))))))))
+      (let ((query-sig (make-signal ""))
+            (open-sig (make-signal #f)))
+        (anchored-overlay open-sig
+          (lambda (_o toggle!)
+            `(box (direction column radius 4.0 clip #t
+                   bg ,(lambda () (theme-token 'surface-alt))
+                   border-width 1.0 border-color ,(lambda () (theme-token 'border)))
+               (box (direction row align center height 32 padding (0 6 0 4))
+                 (box (flex 1)
+                   ,(ui-text-input (ds-ensure-text-buffer query-sig) placeholder #t))
+                 ,(pressable (lambda (_) (toggle!))
+                    (lambda (h a f)
+                      `(box (width 24 height 24 align center justify center radius 4.0
+                             bg ,(lambda () (if (signal-get h) (theme-token 'surface-hover) 0)))
+                         ,(ui-icon (lambda () (if (signal-get open-sig) 2 3))
+                                   12 (lambda () (theme-token 'text-muted)))))))
+               (box (height 2 bg ,(lambda () (theme-token 'border))))))
+          (lambda (close!)
+            `(box (direction column min-width 200 padding 4 radius 4.0
+                   bg ,(lambda () (theme-token 'surface-elevated))
+                   border-width 1.0 border-color ,(lambda () (theme-token 'border))
+                   shadow-color #x00000055 shadow-blur 12.0 shadow-oy 4.0)
+               ,@(let ((q (signal-get query-sig)))
+                   (let ((filtered
+                          (let loop ((r options) (acc '()))
+                            (if (null? r)
+                                (reverse acc)
+                                (if (ds-string-contains-ci? (car r) q)
+                                    (loop (cdr r) (cons (car r) acc))
+                                    (loop (cdr r) acc))))))
+                     (if (null? filtered)
+                         (list `(box (padding (6 8))
+                                  (text (font-size 12.0 color ,(lambda () (theme-token 'text-muted)))
+                                        "No matching options")))
+                         (map (lambda (opt)
+                                (pressable
+                                  (lambda (_)
+                                    (signal-set! selected-sig opt)
+                                    (signal-set! query-sig opt)
+                                    (close!))
+                                  (lambda (h a f)
+                                    `(box (direction row align center justify space-between
+                                           height 30 padding (0 8) radius 4.0
+                                           bg ,(lambda ()
+                                                 (if (signal-get h) (theme-token 'surface-hover) 0)))
+                                       (text (font-size 13.0 wrap none
+                                              color ,(lambda () (theme-token 'text)))
+                                             ,opt)
+                                       ,(ui-show (make-computed
+                                                   (lambda () (equal? (signal-get selected-sig) opt)))
+                                          (lambda ()
+                                            (ui-icon 5 12 (lambda () (theme-token 'brand-fg)))))))))
+                              filtered)))))))))
 
     ;; ---- Fluent 2 DataGrid (Sortable columns + Row selection) --------
     (define (fluent-data-grid headers rows sort-col-sig sort-asc-sig selected-rows-sig)

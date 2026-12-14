@@ -397,64 +397,64 @@
           'on-pointer-move (lambda (x y) (if dragging (update-from-x x)))
           'on-pointer-up (lambda (x y btn) (set! dragging #f)))))
 
-    ;; ---- Fluent 2 Dropdown (disclosure-driven option picker) ---------
+    ;; ---- Fluent 2 Dropdown (top-layer floating option picker) --------
     (define (fluent-dropdown label options selected-idx-sig)
-      (disclosure #f
-        (lambda (open-sig toggle!)
-          `(box (direction column gap 4)
-             (text (font-size 12.0 weight 600 wrap none
-                    color ,(lambda () (theme-token 'text)))
-                   ,label)
-             ,(pressable toggle!
-                (lambda (hovered active focused)
-                  `(box (direction row align center justify space-between height 32 padding (0 12)
-                         radius 4.0
-                         bg ,(lambda ()
-                               (if (signal-get hovered)
-                                   (theme-token 'surface-hover)
-                                   (theme-token 'surface-alt)))
-                         border-width 1.0
-                         border-color ,(lambda ()
-                                         (if (signal-get open-sig)
-                                             (theme-token 'border-focus)
-                                             (theme-token 'border))))
-                     (text (font-size 13.0 wrap none color ,(lambda () (theme-token 'text)))
-                           ,(lambda () (list-ref options (signal-get selected-idx-sig))))
-                     ,(ui-icon (lambda () (if (signal-get open-sig) 2 3))
-                               13 (lambda () (theme-token 'text-muted))))))
-             ,(ui-show open-sig
-                (lambda ()
-                  `(box (direction column padding 4 gap 2 radius 6.0
-                         bg ,(lambda () (theme-token 'surface-elevated))
-                         border-width 1.0 border-color ,(lambda () (theme-token 'border))
-                         shadow-color #x00000055 shadow-blur 14.0 shadow-oy 4.0)
-                     ,@(let loop ((i 0) (rest options) (acc '()))
-                         (if (null? rest)
-                             (reverse acc)
-                             (let ((opt (car rest)))
-                               (loop (+ i 1) (cdr rest)
-                                     (cons
-                                       (pressable
-                                         (lambda (_)
-                                           (signal-set! selected-idx-sig i)
-                                           (signal-set! open-sig #f))
-                                         (lambda (hovered active focused)
-                                           `(box (direction row align center justify space-between
-                                                  height 28 padding (0 10) radius 4.0
-                                                  bg ,(lambda ()
-                                                        (cond
-                                                          ((= (signal-get selected-idx-sig) i)
-                                                           (theme-token 'brand-tint))
-                                                          ((signal-get hovered)
-                                                           (theme-token 'surface-hover))
-                                                          (else 0))))
-                                              (text (font-size 12.0 wrap none
-                                                     color ,(lambda () (theme-token 'text)))
-                                                    ,opt)
-                                              ,(ui-show
-                                                 (make-computed (lambda () (= (signal-get selected-idx-sig) i)))
-                                                 (lambda () (ui-icon 5 12 (lambda () (theme-token 'brand-fg))))))))
-                                       acc))))))))))))
+      (let ((open-sig (make-signal #f)))
+        `(box (direction column gap 4)
+           (text (font-size 12.0 weight 600 wrap none
+                  color ,(lambda () (theme-token 'text)))
+                 ,label)
+           ,(anchored-overlay open-sig
+              (lambda (_o toggle!)
+                (pressable toggle!
+                  (lambda (hovered active focused)
+                    `(box (direction row align center justify space-between height 32 padding (0 12)
+                           radius 4.0
+                           bg ,(lambda ()
+                                 (if (signal-get hovered)
+                                     (theme-token 'surface-hover)
+                                     (theme-token 'surface-alt)))
+                           border-width 1.0
+                           border-color ,(lambda ()
+                                           (if (signal-get open-sig)
+                                               (theme-token 'border-focus)
+                                               (theme-token 'border))))
+                       (text (font-size 13.0 wrap none color ,(lambda () (theme-token 'text)))
+                             ,(lambda () (list-ref options (signal-get selected-idx-sig))))
+                       ,(ui-icon (lambda () (if (signal-get open-sig) 2 3))
+                                 13 (lambda () (theme-token 'text-muted)))))))
+              (lambda (close!)
+                `(box (direction column min-width 200 padding 4 gap 2 radius 6.0
+                       bg ,(lambda () (theme-token 'surface-elevated))
+                       border-width 1.0 border-color ,(lambda () (theme-token 'border))
+                       shadow-color #x00000055 shadow-blur 14.0 shadow-oy 4.0)
+                   ,@(let loop ((i 0) (rest options) (acc '()))
+                       (if (null? rest)
+                           (reverse acc)
+                           (let ((opt (car rest)))
+                             (loop (+ i 1) (cdr rest)
+                                   (cons
+                                     (pressable
+                                       (lambda (_)
+                                         (signal-set! selected-idx-sig i)
+                                         (close!))
+                                       (lambda (hovered active focused)
+                                         `(box (direction row align center justify space-between
+                                                height 28 padding (0 10) radius 4.0
+                                                bg ,(lambda ()
+                                                      (cond
+                                                        ((= (signal-get selected-idx-sig) i)
+                                                         (theme-token 'brand-tint))
+                                                        ((signal-get hovered)
+                                                         (theme-token 'surface-hover))
+                                                        (else 0))))
+                                            (text (font-size 12.0 wrap none
+                                                   color ,(lambda () (theme-token 'text)))
+                                                  ,opt)
+                                            ,(ui-show
+                                               (make-computed (lambda () (= (signal-get selected-idx-sig) i)))
+                                               (lambda () (ui-icon 5 12 (lambda () (theme-token 'brand-fg))))))))
+                                     acc)))))))))))
 
     ;; ---- Fluent 2 Modal Dialog (sheet-overlay + directional shadow) --
     (define (fluent-dialog open-sig title body-text on-primary)
