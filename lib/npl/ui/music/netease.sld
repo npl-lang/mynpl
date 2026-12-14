@@ -11,8 +11,10 @@
   (export make-ncm-track ncm-track?
           ncm-track-id ncm-track-title ncm-track-artist
           ncm-track-album ncm-track-duration-ms ncm-track-cover-url
+          ncm-track-artist-id ncm-track-album-id
           ncm-chart-hot ncm-chart-new ncm-chart-soaring ncm-chart-original
-          ncm-search ncm-playlist ncm-song-url ncm-lyrics
+          ncm-search ncm-playlist ncm-artist-tracks ncm-album-tracks
+          ncm-song-url ncm-lyrics
           ncm-parse-lrc ncm-lyric-at-time
           ncm-fetch-cover-image
           ncm-demo-tracks
@@ -31,14 +33,21 @@
     (define ncm-chart-original 2884035)  ; 网易云原创榜
 
     (define-record-type <ncm-track>
-      (make-ncm-track id title artist album duration-ms cover-url)
+      (%make-ncm-track id title artist album duration-ms cover-url artist-id album-id)
       ncm-track?
       (id ncm-track-id)
       (title ncm-track-title)
       (artist ncm-track-artist)
       (album ncm-track-album)
       (duration-ms ncm-track-duration-ms)
-      (cover-url ncm-track-cover-url))
+      (cover-url ncm-track-cover-url)
+      (artist-id ncm-track-artist-id)
+      (album-id ncm-track-album-id))
+
+    (define (make-ncm-track id title artist album duration-ms cover-url . opt)
+      (let ((aid (if (and (pair? opt) (number? (car opt))) (car opt) 0))
+            (alid (if (and (pair? opt) (pair? (cdr opt)) (number? (cadr opt))) (cadr opt) 0)))
+        (%make-ncm-track id title artist album duration-ms cover-url aid alid)))
 
     (define ncm-headers
       '(("User-Agent" . "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36")
@@ -46,7 +55,7 @@
         ("Origin" . "https://music.163.com")
         ("Accept" . "application/json, text/plain, */*")
         ("X-Real-IP" . "118.88.80.80")
-        ("Cookie" . "os=pc; appver=2.9.7; NMTID=00O_npl_zune_player")))
+        ("Cookie" . "os=pc; appver=2.9.7; NMTID=00O_npl_nune_player")))
 
     (define (jref obj key default)
       (if (list? obj)
@@ -93,8 +102,14 @@
                        (loop (cdr xs) (if (string? nm) (cons nm acc) acc))))))
              (artist (if (null? artist-names) "Unknown Artist"
                          (join-strings " / " artist-names)))
+             (artist-id (if (pair? ar-list)
+                            (let ((aid (jref (car ar-list) 'id 0)))
+                              (if (number? aid) aid 0))
+                            0))
              (al (let ((a1 (jref s 'al #f)))
                    (if a1 a1 (jref s 'album '()))))
+             (album-id (let ((alid (jref al 'id 0)))
+                         (if (number? alid) alid 0)))
              (album (let ((an (jref al 'name "Single")))
                       (if (string? an) an "Single")))
              (cover (let ((u (jref al 'picUrl "")))
@@ -103,7 +118,7 @@
                     (if (number? d1) d1
                         (let ((d2 (jref s 'duration 0)))
                           (if (number? d2) d2 0))))))
-        (make-ncm-track id title artist album dur cover)))
+        (make-ncm-track id title artist album dur cover artist-id album-id)))
 
     (define (take-n lst n)
       (let loop ((xs lst) (k n) (acc '()))
@@ -141,6 +156,43 @@
             (let* ((pl (jref json 'playlist '()))
                    (tracks (vec->list-safe (jref pl 'tracks #()))))
               (map parse-song-obj (take-n tracks limit))))))
+
+    ;; Fetch top songs for an artist by artist-id (falling back to search by name)
+    (define (ncm-artist-tracks artist-id artist-name . opt-limit)
+      (let* ((limit (if (pair? opt-limit) (car opt-limit) 30))
+             (from-id
+               (if (and (number? artist-id) (> artist-id 0))
+                   (let* ((url (string-append "https://music.163.com/api/v1/artist/"
+                                              (number->string artist-id)))
+                          (json (http-get-json url)))
+                     (if json
+                         (let ((songs (vec->list-safe (jref json 'hotSongs #()))))
+                           (map parse-song-obj (take-n songs limit)))
+                         '()))
+                   '())))
+        (if (pair? from-id)
+            from-id
+            (if (and (string? artist-name) (> (string-length artist-name) 0))
+                (ncm-search artist-name limit)
+                '()))))
+
+    ;; Fetch full tracklist for an album by album-id (falling back to search)
+    (define (ncm-album-tracks album-id album-name artist-name)
+      (let ((from-id
+              (if (and (number? album-id) (> album-id 0))
+                  (let* ((url (string-append "https://music.163.com/api/v1/album/"
+                                             (number->string album-id)))
+                         (json (http-get-json url)))
+                    (if json
+                        (let ((songs (vec->list-safe (jref json 'songs #()))))
+                          (map parse-song-obj songs))
+                        '()))
+                  '())))
+        (if (pair? from-id)
+            from-id
+            (if (and (string? album-name) (> (string-length album-name) 0))
+                (ncm-search (string-append album-name " " (if (string? artist-name) artist-name "")) 20)
+                '()))))
 
     (define (extract-url-from-json json)
       (if (not json)
