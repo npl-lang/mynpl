@@ -183,8 +183,10 @@
                 color ,(lambda () (theme-token 'text)))
                ,label)
          (box (direction column radius 4.0 clip #t
+               bg ,(lambda () (theme-token 'surface-alt))
                border-width 1.0 border-color ,(lambda () (theme-token 'border)))
-           ,(ui-text-input text-buf placeholder)
+           (box (padding (2 6))
+             ,(ui-text-input text-buf placeholder #t))
            (box (height 2 bg ,(lambda () (theme-token 'brand-fg)))))))
 
     ;; ---- Fluent 2 Switch (40x20 pill with crisp circular thumb) ------
@@ -238,22 +240,33 @@
                     color ,(lambda () (theme-token 'text)))
                    ,label)))))
 
-    ;; ---- Fluent 2 Badge (filled / tint / outline) --------------------
+    ;; ---- Fluent 2 Badge (filled / tint / outline / brand / success / warning / danger)
     (define (fluent-badge text . opt-variant)
       (let ((variant (if (pair? opt-variant) (car opt-variant) 'tint)))
-        `(box (padding (2 10) radius 999.0 align center justify center
+        `(box (padding (3 10) radius 999.0 align center justify center
                bg ,(lambda ()
                      (cond
-                       ((eq? variant 'filled) (theme-token 'accent))
+                       ((or (eq? variant 'filled) (eq? variant 'brand)) (theme-token 'accent))
                        ((eq? variant 'tint) (theme-token 'brand-tint))
+                       ((eq? variant 'success) (theme-token 'success-bg))
+                       ((eq? variant 'warning) (theme-token 'warning-bg))
+                       ((eq? variant 'danger) (theme-token 'danger-bg))
                        (else 0)))
-               border-width ,(if (eq? variant 'outline) 1.0 0.0)
-               border-color ,(lambda () (theme-token 'brand-fg)))
+               border-width ,(if (memq variant '(outline success warning danger)) 1.0 0.0)
+               border-color ,(lambda ()
+                               (cond
+                                 ((eq? variant 'success) (theme-token 'success))
+                                 ((eq? variant 'warning) (theme-token 'warning))
+                                 ((eq? variant 'danger) (theme-token 'danger))
+                                 (else (theme-token 'brand-fg)))))
            (text (font-size 11.0 weight 600 wrap none
                   color ,(lambda ()
-                           (if (eq? variant 'filled)
-                               (theme-token 'accent-text)
-                               (theme-token 'brand-fg))))
+                           (cond
+                             ((or (eq? variant 'filled) (eq? variant 'brand)) (theme-token 'accent-text))
+                             ((eq? variant 'success) (theme-token 'success))
+                             ((eq? variant 'warning) (theme-token 'warning))
+                             ((eq? variant 'danger) (theme-token 'danger))
+                             (else (theme-token 'brand-fg)))))
                  ,text))))
 
     ;; ---- Fluent 2 Pivot Tabs (with animated brand underline) ---------

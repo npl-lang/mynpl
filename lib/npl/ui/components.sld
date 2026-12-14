@@ -118,8 +118,10 @@
 
     ;; Internal helper shared by ui-text-input and ui-text-area:
     ;; Draws selection highlight, caret bar, and syncs OS IME candidate rect.
-    (define (make-text-field text-buf placeholder multiline? min-h)
-      (let* ((focused (make-signal #f))
+    (define (make-text-field text-buf placeholder multiline? min-h . opts)
+      (let* ((borderless? (if (pair? opts) (car opts) #f))
+             (show-gutter? (if (and (pair? opts) (pair? (cdr opts))) (cadr opts) multiline?))
+             (focused (make-signal #f))
              (display-str
               (make-computed
                 (lambda ()
@@ -132,18 +134,19 @@
                             t))))))
              (node
               (mount-vnode
-                `(box (padding (8 12)
-                       min-height ,min-h
+                `(box (padding ,(if borderless? (if multiline? '(6 10) '(4 6)) '(8 12))
+                       min-height ,(if borderless? (if multiline? min-h 28) min-h)
                        flex ,(if multiline? 1 0)
                        focusable #t
                        clip #t
-                       radius ,(lambda () (theme-token 'radius-sm 4.0))
-                       bg ,(lambda () (theme-token 'surface))
-                       border-width ,(lambda () (if (signal-get focused) 2.0 1.0))
-                       border-color ,(lambda ()
-                                       (if (signal-get focused)
-                                           (theme-token 'border-focus)
-                                           (theme-token 'border))))
+                       radius ,(if borderless? 0.0 (lambda () (theme-token 'radius-sm 4.0)))
+                       bg ,(if borderless? 0 (lambda () (theme-token 'surface)))
+                       border-width ,(if borderless? 0.0 (lambda () (if (signal-get focused) 2.0 1.0)))
+                       border-color ,(if borderless? 0
+                                         (lambda ()
+                                           (if (signal-get focused)
+                                               (theme-token 'border-focus)
+                                               (theme-token 'border)))))
                    (text (font-size ,(lambda () (theme-token 'font-md 14.0))
                           color ,(lambda ()
                                    (if (= (string-length (text-buffer-text text-buf)) 0)
@@ -158,15 +161,15 @@
                    (focused? (untrack (lambda () (signal-get focused))))
                    (fs (untrack (lambda () (theme-token 'font-md 14.0))))
                    (lh (* fs 1.35))
-                   (pad-l (if multiline? 40.0 12.0))
+                   (pad-l (if show-gutter? 40.0 (if borderless? 6.0 12.0)))
                    (sel-col (untrack (lambda () (theme-token 'selection #x3B82F666))))
                    (caret-col (untrack (lambda () (theme-token 'accent #x3B82F6FF))))
                    (text-col (untrack (lambda () (theme-token 'text))))
                    (muted-col (untrack (lambda () (theme-token 'text-muted))))
                    (lines (text-buffer-lines text-buf)))
               (let-values (((ln col) (text-buffer-cursor-line-col text-buf)))
-                ;; Mono line-number gutter, always visible in a text area.
-                (if multiline?
+                ;; Mono line-number gutter, visible when show-gutter? is enabled.
+                (if show-gutter?
                     (let loop ((i 0))
                       (if (< i (length lines))
                           (let* ((num (number->string (+ i 1)))
@@ -251,10 +254,10 @@
                  (eq? (node-kind (car (node-children node))) 'text))
             (begin
               (node-prop-set! (car (node-children node)) 'font-family
-                              (if multiline? 'mono 'sans))
+                              (if show-gutter? 'mono 'sans))
               ;; Reserve a line-number gutter without restructuring the
               ;; parent's props list: a left margin on the text child.
-              (if multiline?
+              (if show-gutter?
                   (node-prop-set! (car (node-children node)) 'margin
                                   (list 0.0 0.0 0.0 28.0)))))
         ;; Caret/selection are custom draw; repaint when cursor/selection or
@@ -268,13 +271,20 @@
             (node-mark-dirty! node DIRTY-PAINT)))
         node))
 
-    (define (ui-text-input text-buf . opt-placeholder)
-      (make-text-field text-buf (if (null? opt-placeholder) "" (car opt-placeholder)) #f 36))
+    (define (ui-text-input text-buf . opts)
+      (let ((ph (if (pair? opts) (car opts) ""))
+            (borderless? (if (and (pair? opts) (pair? (cdr opts))) (cadr opts) #f)))
+        (make-text-field text-buf ph #f 36 borderless? #f)))
 
     (define (ui-text-area text-buf . opts)
-      (let ((ph (if (pair? opts) (car opts) ""))
-            (h  (if (and (pair? opts) (pair? (cdr opts))) (cadr opts) 180)))
-        (make-text-field text-buf ph #t h)))
+      (let* ((ph (if (pair? opts) (car opts) ""))
+             (r1 (if (pair? opts) (cdr opts) '()))
+             (h  (if (pair? r1) (car r1) 180))
+             (r2 (if (pair? r1) (cdr r1) '()))
+             (show-gutter? (if (pair? r2) (car r2) #t))
+             (r3 (if (pair? r2) (cdr r2) '()))
+             (borderless? (if (pair? r3) (car r3) #f)))
+        (make-text-field text-buf ph #t h borderless? show-gutter?)))
 
     (define (ui-checkbox label checked-sig . opt-on-change)
       (let ((on-change (if (null? opt-on-change) #f (car opt-on-change))))

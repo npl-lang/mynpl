@@ -19,6 +19,8 @@
           (npl ui anim)
           (npl ui sxml)
           (npl ui theme)
+          (npl ui canvas)
+          (npl ui path)
           (npl ui text-edit)
           (npl ui primitives)
           (npl ui components)
@@ -51,8 +53,9 @@
       `(box (direction column gap 4)
          ,@(map (lambda (item)
                   (let ((title (car item))
-                        (body (cadr item)))
-                    (disclosure #f
+                        (body (cadr item))
+                        (init-open (if (pair? (cddr item)) (caddr item) #f)))
+                    (disclosure init-open
                       (lambda (open-sig toggle!)
                         `(box (direction column radius 4.0
                                bg ,(lambda () (theme-token 'surface))
@@ -75,29 +78,37 @@
     ;; ---- Fluent 2 Avatar & AvatarGroup -------------------------------
     (define (fluent-avatar initials . opts)
       (let* ((sz (if (pair? opts) (car opts) 32))
-             (presence (if (and (pair? opts) (pair? (cdr opts))) (cadr opts) #f)))
-        `(box (direction row align end)
+             (presence (if (and (pair? opts) (pair? (cdr opts))) (cadr opts) #f))
+             (custom-bg (if (and (pair? opts) (pair? (cdr opts)) (pair? (cddr opts))) (caddr opts) #f)))
+        `(box (width ,sz height ,sz)
            (box (width ,sz height ,sz radius ,(/ sz 2.0) align center justify center
-                 bg ,(lambda () (theme-token 'brand-tint))
-                 border-width 1.0 border-color ,(lambda () (theme-token 'brand-fg)))
+                 bg ,(if custom-bg custom-bg (lambda () (theme-token 'accent)))
+                 border-width 1.0 border-color ,(lambda () (theme-token 'surface)))
              (text (font-size ,(max 10.0 (* sz 0.38)) weight 600 wrap none
-                    color ,(lambda () (theme-token 'brand-fg)))
+                    color #xFFFFFFFF)
                    ,initials))
            ,@(if presence
-                 (list `(box (width 9 height 9 radius 4.5
+                 (list `(box (position absolute x ,(- sz 9) y ,(- sz 9)
+                              width 10 height 10 radius 5.0
                               bg ,(lambda ()
                                     (case presence
                                       ((available) (theme-token 'success))
                                       ((busy) (theme-token 'danger))
                                       ((away) (theme-token 'warning))
                                       (else (theme-token 'text-muted))))
-                              border-width 1.5 border-color ,(lambda () (theme-token 'surface)))))
+                              border-width 1.5 border-color ,(lambda () (theme-token 'bg)))))
                  '()))))
 
     (define (fluent-avatar-group initials-list . opt-size)
-      (let ((sz (if (pair? opt-size) (car opt-size) 28)))
+      (let ((sz (if (pair? opt-size) (car opt-size) 28))
+            (palette '(#x0F6CBDFF #x5C2D91FF #x038387FF #xCA5010FF)))
         `(box (direction row align center gap 4)
-           ,@(map (lambda (ini) (fluent-avatar ini sz)) initials-list))))
+           ,@(let loop ((xs initials-list) (i 0) (acc '()))
+               (if (null? xs)
+                   (reverse acc)
+                   (loop (cdr xs) (+ i 1)
+                         (cons (fluent-avatar (car xs) sz #f (list-ref palette (modulo i (length palette))))
+                               acc)))))))
 
     ;; ---- Fluent 2 Breadcrumb -----------------------------------------
     (define (fluent-breadcrumb items)
@@ -134,17 +145,19 @@
         (disclosure #f
           (lambda (open-sig toggle!)
             `(box (direction column gap 4)
-               (box (direction row align center height 32 padding (0 8) radius 4.0
-                     bg ,(lambda () (theme-token 'surface))
+               (box (direction column radius 4.0 clip #t
+                     bg ,(lambda () (theme-token 'surface-alt))
                      border-width 1.0 border-color ,(lambda () (theme-token 'border)))
-                 (box (flex 1)
-                   ,(ui-text-input (ds-ensure-text-buffer query-sig) placeholder))
-                 ,(pressable (lambda (_) (toggle!))
-                    (lambda (h a f)
-                      `(box (width 24 height 24 align center justify center radius 4.0
-                             bg ,(lambda () (if (signal-get h) (theme-token 'surface-hover) 0)))
-                         ,(ui-icon (lambda () (if (signal-get open-sig) 2 3))
-                                   12 (lambda () (theme-token 'text-muted)))))))
+                 (box (direction row align center height 32 padding (0 6 0 4))
+                   (box (flex 1)
+                     ,(ui-text-input (ds-ensure-text-buffer query-sig) placeholder #t))
+                   ,(pressable (lambda (_) (toggle!))
+                      (lambda (h a f)
+                        `(box (width 24 height 24 align center justify center radius 4.0
+                               bg ,(lambda () (if (signal-get h) (theme-token 'surface-hover) 0)))
+                           ,(ui-icon (lambda () (if (signal-get open-sig) 2 3))
+                                     12 (lambda () (theme-token 'text-muted)))))))
+                 (box (height 2 bg ,(lambda () (theme-token 'border)))))
                ,(ui-show open-sig
                   (lambda ()
                     `(box (direction column padding 4 radius 4.0
@@ -222,33 +235,34 @@
              bg ,(lambda () (theme-token 'surface))
              border-width 1.0 border-color ,(lambda () (theme-token 'border-subtle)))
          ;; Header row
-         (box (direction row align center height 34 padding (0 10) gap 8
+         (box (direction row align center height 34 padding (0 12) gap 10
                bg ,(lambda () (theme-token 'surface-alt))
                border-width 1.0 border-color ,(lambda () (theme-token 'border-subtle)))
-           (box (width 20))
+           (box (width 16 height 16 flex-shrink 0))
            ,@(let loop ((hs headers) (ci 0) (acc '()))
                (if (null? hs)
                    (reverse acc)
                    (let ((hdr (car hs)))
                      (loop (cdr hs) (+ ci 1)
                            (cons
-                             (pressable
-                               (lambda (_)
-                                 (if (= (signal-get sort-col-sig) ci)
-                                     (signal-set! sort-asc-sig (not (signal-get sort-asc-sig)))
-                                     (begin
-                                       (signal-set! sort-col-sig ci)
-                                       (signal-set! sort-asc-sig #t))))
-                               (lambda (h a f)
-                                 `(box (direction row align center gap 4 flex 1)
-                                    (text (font-size 12.0 weight 600 wrap none
-                                           color ,(lambda () (theme-token 'text)))
-                                          ,hdr)
-                                    ,(ui-icon (lambda ()
-                                                (if (= (signal-get sort-col-sig) ci)
-                                                    (if (signal-get sort-asc-sig) 2 3)
-                                                    4))
-                                              11 (lambda () (theme-token 'text-muted))))))
+                             `(box (flex 1 direction row align center justify start)
+                                ,(pressable
+                                   (lambda (_)
+                                     (if (= (signal-get sort-col-sig) ci)
+                                         (signal-set! sort-asc-sig (not (signal-get sort-asc-sig)))
+                                         (begin
+                                           (signal-set! sort-col-sig ci)
+                                           (signal-set! sort-asc-sig #t))))
+                                   (lambda (h a f)
+                                     `(box (direction row align center gap 4 padding (2 4) radius 4.0
+                                            bg ,(lambda () (if (signal-get h) (theme-token 'surface-hover) 0)))
+                                        (text (font-size 12.0 weight 600 wrap none
+                                               color ,(lambda () (theme-token 'text)))
+                                              ,hdr)
+                                        ,(ui-show (make-computed (lambda () (= (signal-get sort-col-sig) ci)))
+                                           (lambda ()
+                                             (ui-icon (lambda () (if (signal-get sort-asc-sig) 2 3))
+                                                      11 (lambda () (theme-token 'brand-fg)))))))))
                              acc))))))
          ;; Data rows (reactive to sort-col-sig & sort-asc-sig via keyed list)
          ,@(map (lambda (entry)
@@ -258,14 +272,14 @@
                       (lambda (_) (toggle-row! orig-idx))
                       (lambda (h a f)
                         (let ((sel? (lambda () (and (memv orig-idx (signal-get selected-rows-sig)) #t))))
-                          `(box (direction row align center height 32 padding (0 10) gap 8
+                          `(box (direction row align center height 32 padding (0 12) gap 10
                                  bg ,(lambda ()
                                        (cond
                                          ((sel?) (theme-token 'brand-tint))
                                          ((signal-get h) (theme-token 'surface-hover))
                                          (else 0)))
                                  border-width 1.0 border-color ,(lambda () (theme-token 'border-subtle)))
-                             (box (width 16 height 16 radius 2.0 align center justify center
+                             (box (width 16 height 16 flex-shrink 0 radius 2.0 align center justify center
                                    bg ,(lambda () (if (sel?) (theme-token 'accent) 0))
                                    border-width 1.0
                                    border-color ,(lambda ()
@@ -273,7 +287,7 @@
                                ,(ui-show (make-computed sel?)
                                   (lambda () (ui-icon 5 11 (lambda () #xFFFFFFFF)))))
                              ,@(map (lambda (cell)
-                                      `(box (flex 1)
+                                      `(box (flex 1 direction row align center justify start)
                                          (text (font-size 12.0 wrap none
                                                 color ,(lambda () (theme-token 'text)))
                                                ,cell)))
@@ -283,11 +297,11 @@
     ;; ---- Fluent 2 Divider (with optional centered label) -------------
     (define (fluent-divider . opt-label)
       (if (pair? opt-label)
-          `(box (direction row align center gap 8)
-             (box (flex 1 height 1 bg ,(lambda () (theme-token 'border-subtle))))
-             (text (font-size 11.0 color ,(lambda () (theme-token 'text-muted))) ,(car opt-label))
-             (box (flex 1 height 1 bg ,(lambda () (theme-token 'border-subtle)))))
-          `(box (height 1 bg ,(lambda () (theme-token 'border-subtle))))))
+          `(box (direction row align center gap 10 padding (2 0))
+             (box (flex 1 height 1 bg ,(lambda () (theme-token 'border))))
+             (text (font-size 11.0 weight 500 wrap none color ,(lambda () (theme-token 'text-muted))) ,(car opt-label))
+             (box (flex 1 height 1 bg ,(lambda () (theme-token 'border)))))
+          `(box (height 1 bg ,(lambda () (theme-token 'border))))))
 
     ;; ---- Fluent 2 Drawer (Overlay right/left panel) ------------------
     (define (fluent-drawer open-sig title edge . body)
@@ -396,9 +410,26 @@
                   (text (font-size 13.0 wrap none color ,(lambda () (theme-token 'text)))
                         ,label)))))
 
-    ;; ---- Fluent 2 Rating (1..5 interactive stars/pips) ---------------
+    ;; ---- Fluent 2 Rating (1..5 interactive vector 5-point stars) -----
+    (define (fluent-star-path cx cy r-out r-in)
+      (let ((p (make-path))
+            (pi 3.141592653589793))
+        (let loop ((k 0))
+          (if (< k 10)
+              (let* ((ang (+ (- (* pi 0.5)) (* k (/ pi 5.0))))
+                     (r (if (= (modulo k 2) 0) r-out r-in))
+                     (px (+ cx (* r (cos ang))))
+                     (py (+ cy (* r (sin ang)))))
+                (if (= k 0)
+                    (path-move-to! p px py)
+                    (path-line-to! p px py))
+                (loop (+ k 1)))))
+        (path-close! p)
+        p))
+
     (define (fluent-rating value-sig . opt-max)
-      (let ((max-n (if (pair? opt-max) (car opt-max) 5)))
+      (let ((max-n (if (pair? opt-max) (car opt-max) 5))
+            (star-p (fluent-star-path 10.0 10.5 8.5 3.6)))
         `(box (direction row align center gap 4)
            ,@(let loop ((i 1) (acc '()))
                (if (> i max-n)
@@ -409,40 +440,35 @@
                              (lambda (_) (signal-set! value-sig i))
                              (lambda (h a f)
                                `(box (width 22 height 22 radius 4.0 align center justify center
-                                      bg ,(lambda ()
-                                            (if (<= i (signal-get value-sig))
-                                                (theme-token 'warning)
-                                                (theme-token 'surface-alt)))
-                                      border-width 1.0
-                                      border-color ,(lambda ()
-                                                      (if (<= i (signal-get value-sig))
-                                                          (theme-token 'warning)
-                                                          (theme-token 'border))))
-                                  ,(ui-icon 15 12
-                                     (lambda ()
+                                      bg ,(lambda () (if (signal-get h) (theme-token 'surface-hover) 0)))
+                                  ,(canvas 20 20
+                                     (lambda (p w h)
                                        (if (<= i (signal-get value-sig))
-                                           #x1F1F1FFF
-                                           (theme-token 'text-muted)))))))
+                                           (painter-path! p star-p #xF2C811FF 0.0 #t)
+                                           (painter-path! p star-p (theme-token 'border) 1.3 #f)))))))
                            acc))))
-           (text (font-size 12.0 font-family mono wrap none
-                  color ,(lambda () (theme-token 'text-muted)))
-                 ,(lambda ()
-                    (string-append (number->string (signal-get value-sig))
-                                   "/" (number->string max-n)))))))
+           (box (padding (0 0 0 4))
+             (text (font-size 12.0 font-family mono wrap none
+                    color ,(lambda () (theme-token 'text-muted)))
+                   ,(lambda ()
+                      (string-append (number->string (signal-get value-sig))
+                                     "/" (number->string max-n))))))))
 
     ;; ---- Fluent 2 SearchBox (with search icon & clear button) --------
     (define (fluent-searchbox value-sig placeholder)
-      `(box (direction row align center gap 6 height 32 padding (0 8) radius 4.0
-             bg ,(lambda () (theme-token 'surface))
+      `(box (direction column radius 4.0 clip #t
+             bg ,(lambda () (theme-token 'surface-alt))
              border-width 1.0 border-color ,(lambda () (theme-token 'border)))
-         ,(ui-icon 9 14 (lambda () (theme-token 'text-muted)))
-         (box (flex 1)
-           ,(ui-text-input (ds-ensure-text-buffer value-sig) placeholder))
-         ,(pressable (lambda (_) (signal-set! value-sig ""))
-            (lambda (h a f)
-              `(box (width 20 height 20 radius 4.0 align center justify center
-                     bg ,(lambda () (if (signal-get h) (theme-token 'surface-hover) 0)))
-                 ,(ui-icon 8 11 (lambda () (theme-token 'text-muted))))))))
+         (box (direction row align center gap 6 height 32 padding (0 8))
+           ,(ui-icon 9 14 (lambda () (theme-token 'text-muted)))
+           (box (flex 1)
+             ,(ui-text-input (ds-ensure-text-buffer value-sig) placeholder #t))
+           ,(pressable (lambda (_) (signal-set! value-sig ""))
+              (lambda (h a f)
+                `(box (width 20 height 20 radius 4.0 align center justify center
+                       bg ,(lambda () (if (signal-get h) (theme-token 'surface-hover) 0)))
+                   ,(ui-icon 8 11 (lambda () (theme-token 'text-muted)))))))
+         (box (height 2 bg ,(lambda () (theme-token 'brand-fg))))))
 
     ;; ---- Fluent 2 Skeleton (Loading placeholder bar/circle) ----------
     (define (fluent-skeleton w h . opt-radius)
@@ -511,10 +537,12 @@
     ;; ---- Fluent 2 Textarea -------------------------------------------
     (define (fluent-textarea value-sig placeholder . opt-height)
       (let ((h (if (pair? opt-height) (car opt-height) 84)))
-        `(box (height ,h clip #t radius 4.0
-               bg ,(lambda () (theme-token 'surface))
+        `(box (direction column height ,h clip #t radius 4.0
+               bg ,(lambda () (theme-token 'surface-alt))
                border-width 1.0 border-color ,(lambda () (theme-token 'border)))
-           ,(ui-text-area (ds-ensure-text-buffer value-sig) placeholder h))))
+           (box (flex 1)
+             ,(ui-text-area (ds-ensure-text-buffer value-sig) placeholder (- h 2) #f #t))
+           (box (height 2 bg ,(lambda () (theme-token 'border)))))))
 
     ;; ---- Fluent 2 Toast ----------------------------------------------
     (define (fluent-toast title body tone . opt-dismiss)
@@ -590,6 +618,8 @@
                         (lambda ()
                           `(box (direction column gap 2)
                              ,@(map (lambda (c) (render-node c (+ depth 1))) children))))))))))
-      `(box (direction column gap 2)
+      `(box (direction column gap 2 padding 6 radius 6.0
+             bg ,(lambda () (theme-token 'surface-alt))
+             border-width 1.0 border-color ,(lambda () (theme-token 'border-subtle)))
          ,@(map (lambda (n) (render-node n 0)) nodes)))
 ))
