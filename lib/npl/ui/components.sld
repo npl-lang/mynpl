@@ -271,8 +271,10 @@
     (define (ui-text-input text-buf . opt-placeholder)
       (make-text-field text-buf (if (null? opt-placeholder) "" (car opt-placeholder)) #f 36))
 
-    (define (ui-text-area text-buf . opt-placeholder)
-      (make-text-field text-buf (if (null? opt-placeholder) "" (car opt-placeholder)) #t 180))
+    (define (ui-text-area text-buf . opts)
+      (let ((ph (if (pair? opts) (car opts) ""))
+            (h  (if (and (pair? opts) (pair? (cdr opts))) (cadr opts) 180)))
+        (make-text-field text-buf ph #t h)))
 
     (define (ui-checkbox label checked-sig . opt-on-change)
       (let ((on-change (if (null? opt-on-change) #f (car opt-on-change))))
