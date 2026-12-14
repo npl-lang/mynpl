@@ -30,17 +30,35 @@ fn sd_rounded_box(p: vec2<f32>, half_size: vec2<f32>, radii: vec4<f32>) -> f32 {
   return min(max(q.x, q.y), 0.0) + length(max(q, vec2<f32>(0.0, 0.0))) - clamped_r;
 }
 
-/* Apple-style continuous corner (squircle).  Uses an n=4 superellipse for
- * the corner lobe while keeping the straight edges of a rounded box.  The
- * distance is approximate but stable enough for the 1px AA band. */
+/* Apple-style continuous curvature corner (CALayerCornerCurveContinuous).
+ * Full pills and circles stay circular (matching CoreAnimation).  Rounded
+ * rectangles extend the corner run-in by ~1.52x with an n=3.6 superellipse
+ * normalized by its analytic gradient so 1px AA remains crisp and the 45-deg
+ * silhouette matches Apple HIG squircles with G2-smooth edge transitions. */
 fn sd_continuous_box(p: vec2<f32>, half_size: vec2<f32>, radii: vec4<f32>) -> f32 {
   let r_pair = select(radii.xw, radii.yz, p.x > 0.0);
   let r = select(r_pair.x, r_pair.y, p.y > 0.0);
-  let clamped_r = min(r, min(half_size.x, half_size.y));
-  let q = abs(p) - half_size + vec2<f32>(clamped_r, clamped_r);
+  let min_half = min(half_size.x, half_size.y);
+  if (r <= 0.5) {
+    return sd_rounded_box(p, half_size, radii);
+  }
+  let r_ext = min(r * 1.52, min_half);
+  let q = abs(p) - half_size + vec2<f32>(r_ext, r_ext);
   let qp = max(q, vec2<f32>(0.0, 0.0));
-  let lobe = pow(pow(qp.x, 4.0) + pow(qp.y, 4.0), 0.25);
-  return min(max(q.x, q.y), 0.0) + lobe - clamped_r;
+  if (qp.x <= 0.0 && qp.y <= 0.0) {
+    return max(q.x, q.y) - r_ext;
+  }
+  let n = 3.6;
+  let inv_n = 1.0 / n;
+  let xp = pow(qp.x, n);
+  let yp = pow(qp.y, n);
+  let sum = xp + yp;
+  let lobe = pow(sum, inv_n);
+  let gx = select(0.0, pow(qp.x, n - 1.0), qp.x > 0.0);
+  let gy = select(0.0, pow(qp.y, n - 1.0), qp.y > 0.0);
+  let denom = pow(max(sum, 1e-12), 1.0 - inv_n);
+  let grad_len = max(length(vec2<f32>(gx, gy)) / denom, 0.25);
+  return (lobe - r_ext) / grad_len;
 }
 
 fn sd_box_style(p: vec2<f32>, half_size: vec2<f32>, radii: vec4<f32>,

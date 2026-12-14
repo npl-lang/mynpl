@@ -89,22 +89,23 @@ static int macos_is_special_keycode(unsigned short kc)
     }
 }
 
-/* Command/control shortcuts need their character code (A=65, Z=90), not the
- * physical hardware key code, so Scheme can share the same Ctrl/Cmd logic on
- * every platform. */
+/* Map special keys to NPL_UI_KEY_* constants and all other keys to uppercase
+ * ASCII character codes (never raw macOS hardware keyCodes 0..127, which would
+ * collide with NPL_UI_KEY_BACKSPACE=8 ('c'), TAB=9 ('v'), ENTER=13 ('w'), etc.). */
 static int32_t macos_event_keycode(NSEvent *event, NSUInteger mods)
 {
+    (void)mods;
     unsigned short kc = [event keyCode];
-    int32_t code = macos_translate_keycode(kc);
-    if ((mods & (NSEventModifierFlagCommand | NSEventModifierFlagControl)) &&
-        !macos_is_special_keycode(kc)) {
-        NSString *chars = [event charactersIgnoringModifiers];
-        if ([chars length] == 1) {
-            unichar ch = [chars characterAtIndex:0];
-            if (ch < 128) return (int32_t)(ch >= 'a' && ch <= 'z' ? ch - 32 : ch);
-        }
+    if (macos_is_special_keycode(kc)) {
+        return macos_translate_keycode(kc);
     }
-    return code;
+    NSString *chars = [event charactersIgnoringModifiers];
+    if ([chars length] == 1) {
+        unichar ch = [chars characterAtIndex:0];
+        if (ch >= 'a' && ch <= 'z') return (int32_t)(ch - 32);
+        if (ch >= 33 && ch < 127) return (int32_t)ch;
+    }
+    return 0x10000 | (int32_t)kc;
 }
 
 @implementation NplUiWindowDelegate
@@ -275,15 +276,25 @@ static int32_t macos_event_keycode(NSEvent *event, NSUInteger mods)
 
 - (void)keyDown:(NSEvent *)event
 {
-    NplUiEvent ev;
     NSUInteger mods = [event modifierFlags];
+    BOOL isShortcut = (mods & (NSEventModifierFlagCommand | NSEventModifierFlagControl)) != 0;
+    BOOL hadMarked = [self hasMarkedText];
+    if (!isShortcut) {
+        [self interpretKeyEvents:@[event]];
+    }
+    /* If an IME composition session was active before or after interpretKeyEvents:
+     * (e.g. Backspace/Delete editing pinyin), do not also dispatch KEY_DOWN to the
+     * committed text buffer. */
+    if (hadMarked || [self hasMarkedText]) {
+        return;
+    }
+    NplUiEvent ev;
     memset(&ev, 0, sizeof(ev));
     ev.type = NPL_UI_EVT_KEY_DOWN;
     ev.a = macos_event_keycode(event, mods);
     ev.b = (int32_t)[event keyCode];
     ev.mods = macos_mods(mods);
     npl_ui_eq_push(eq, &ev, NULL, 0);
-    [self interpretKeyEvents:@[event]];
 }
 
 - (void)keyUp:(NSEvent *)event

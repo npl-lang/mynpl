@@ -514,4 +514,23 @@ void npl_ui_text_frame_end(void);
 int npl_ui_text_sync_atlas(NplUiGpuContext *gpu,
                            const NplUiGpuBackend *backend);
 
+
+/* FFmpeg media engine (video encoding, streaming audio, image decoding). */
+int32_t npl_ui_media_available(void);
+int32_t npl_ui_video_encoder_open(const char *path, int32_t width,
+                                  int32_t height, int32_t fps,
+                                  int32_t bitrate);
+int32_t npl_ui_video_encoder_write_frame(int32_t handle, const uint8_t *rgba,
+                                         size_t rgba_len, int32_t stride);
+int32_t npl_ui_video_encoder_close(int32_t handle);
+int32_t npl_ui_audio_open(const char *url);
+int32_t npl_ui_audio_play(int32_t handle);
+int32_t npl_ui_audio_pause(int32_t handle);
+int32_t npl_ui_audio_seek(int32_t handle, double seconds);
+int32_t npl_ui_audio_set_volume(int32_t handle, float vol);
+int32_t npl_ui_audio_close(int32_t handle);
+int32_t npl_ui_audio_status(int32_t handle, uint8_t *out, size_t out_len);
+int32_t npl_ui_media_decode_image(const uint8_t *data, size_t len,
+                                  int32_t target_w, int32_t target_h);
+
 #endif /* NPL_UI_INTERNAL_H */

@@ -902,3 +902,99 @@ NplVal npl_ui_bits_f32(NplVal u_v)
     memcpy(&f, &bits, sizeof(f));
     return npl_float((double)f);
 }
+
+/* ---- FFmpeg Media FFI (video encoding, streaming audio, image decode) ---- */
+NplVal npl_ui_media_available_ffi(NplVal unused)
+{
+    (void)unused;
+    return npl_fixnum(npl_ui_media_available());
+}
+
+NplVal npl_ui_video_encoder_open_ffi(NplVal path_v, NplVal w_v, NplVal h_v,
+                                     NplVal fps_v, NplVal br_v)
+{
+    const NplString *ps = str_const(path_v);
+    char *path = ps ? npl_c_string_internal(ps) : NULL;
+    int32_t res;
+    if (!path) return npl_fixnum(-1);
+    res = npl_ui_video_encoder_open(
+        path,
+        (int32_t)npl_fixnum_value(w_v),
+        (int32_t)npl_fixnum_value(h_v),
+        (int32_t)npl_fixnum_value(fps_v),
+        (int32_t)npl_fixnum_value(br_v));
+    free(path);
+    return npl_fixnum(res);
+}
+
+NplVal npl_ui_video_encoder_write_frame_ffi(NplVal h_v, NplVal rgba_v,
+                                            NplVal stride_v)
+{
+    const NplBytevector *bv = bv_const(rgba_v);
+    if (!bv) return npl_fixnum(-1);
+    return npl_fixnum(npl_ui_video_encoder_write_frame(
+        (int32_t)npl_fixnum_value(h_v),
+        bv->data, bv->length,
+        (int32_t)npl_fixnum_value(stride_v)));
+}
+
+NplVal npl_ui_video_encoder_close_ffi(NplVal h_v)
+{
+    return npl_fixnum(npl_ui_video_encoder_close((int32_t)npl_fixnum_value(h_v)));
+}
+
+NplVal npl_ui_audio_open_ffi(NplVal url_v)
+{
+    const NplString *us = str_const(url_v);
+    char *url = us ? npl_c_string_internal(us) : NULL;
+    int32_t res;
+    if (!url) return npl_fixnum(-1);
+    res = npl_ui_audio_open(url);
+    free(url);
+    return npl_fixnum(res);
+}
+
+NplVal npl_ui_audio_play_ffi(NplVal h_v)
+{
+    return npl_fixnum(npl_ui_audio_play((int32_t)npl_fixnum_value(h_v)));
+}
+
+NplVal npl_ui_audio_pause_ffi(NplVal h_v)
+{
+    return npl_fixnum(npl_ui_audio_pause((int32_t)npl_fixnum_value(h_v)));
+}
+
+NplVal npl_ui_audio_seek_ffi(NplVal h_v, NplVal sec_v)
+{
+    return npl_fixnum(npl_ui_audio_seek(
+        (int32_t)npl_fixnum_value(h_v), npl_real_double(sec_v)));
+}
+
+NplVal npl_ui_audio_set_volume_ffi(NplVal h_v, NplVal vol_v)
+{
+    return npl_fixnum(npl_ui_audio_set_volume(
+        (int32_t)npl_fixnum_value(h_v), (float)npl_real_double(vol_v)));
+}
+
+NplVal npl_ui_audio_close_ffi(NplVal h_v)
+{
+    return npl_fixnum(npl_ui_audio_close((int32_t)npl_fixnum_value(h_v)));
+}
+
+NplVal npl_ui_audio_status_ffi(NplVal h_v, NplVal out_v)
+{
+    NplBytevector *bv = bv_mut(out_v);
+    if (!bv) return npl_fixnum(-1);
+    return npl_fixnum(npl_ui_audio_status(
+        (int32_t)npl_fixnum_value(h_v), bv->data, bv->length));
+}
+
+NplVal npl_ui_media_decode_image_ffi(NplVal data_v, NplVal w_v, NplVal h_v)
+{
+    const NplBytevector *bv = bv_const(data_v);
+    if (!bv) return npl_fixnum(-1);
+    return npl_fixnum(npl_ui_media_decode_image(
+        bv->data, bv->length,
+        (int32_t)npl_fixnum_value(w_v),
+        (int32_t)npl_fixnum_value(h_v)));
+}

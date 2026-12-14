@@ -90,6 +90,7 @@ set(_npl_ui_sources
   ${_ui_native_dir}/ui_text.c
   ${_ui_native_dir}/ui_text_cache.c
   ${_ui_native_dir}/ui_path.c
+  ${_ui_native_dir}/ui_media.c
   ${_ui_native_dir}/ui_ffi.c
 )
 
@@ -113,7 +114,17 @@ elseif(APPLE)
   set(_npl_wgpu_runtime "${NPL_WGPU_NATIVE_DIR}/lib/libwgpu_native.dylib")
   list(APPEND _npl_ui_libs "${_npl_wgpu_link}"
     "-framework Cocoa" "-framework QuartzCore" "-framework CoreText"
-    "-framework CoreGraphics" "-framework CoreFoundation")
+    "-framework CoreGraphics" "-framework CoreFoundation"
+    "-framework AudioToolbox")
+  find_package(PkgConfig QUIET)
+  if(PkgConfig_FOUND)
+    pkg_check_modules(NPL_UI_FFMPEG QUIET libavcodec libavformat libavutil libswscale libswresample)
+    if(NPL_UI_FFMPEG_FOUND)
+      list(APPEND _npl_ui_defs NPL_UI_HAS_FFMPEG=1)
+      list(APPEND _npl_ui_includes ${NPL_UI_FFMPEG_INCLUDE_DIRS})
+      list(APPEND _npl_ui_libs ${NPL_UI_FFMPEG_LINK_LIBRARIES})
+    endif()
+  endif()
 else()
   list(APPEND _npl_ui_sources ${_ui_native_dir}/ui_platform_linux.c)
   set(_npl_wgpu_link "${NPL_WGPU_NATIVE_DIR}/lib/libwgpu_native.so")
@@ -122,6 +133,18 @@ else()
   if(PkgConfig_FOUND)
     pkg_check_modules(NPL_UI_X11 QUIET x11)
     pkg_check_modules(NPL_UI_FT QUIET freetype2 fontconfig)
+    pkg_check_modules(NPL_UI_FFMPEG QUIET libavcodec libavformat libavutil libswscale libswresample)
+    pkg_check_modules(NPL_UI_ALSA QUIET alsa)
+  endif()
+  if(NPL_UI_FFMPEG_FOUND)
+    list(APPEND _npl_ui_defs NPL_UI_HAS_FFMPEG=1)
+    list(APPEND _npl_ui_includes ${NPL_UI_FFMPEG_INCLUDE_DIRS})
+    list(APPEND _npl_ui_libs ${NPL_UI_FFMPEG_LINK_LIBRARIES})
+  endif()
+  if(NPL_UI_ALSA_FOUND)
+    list(APPEND _npl_ui_defs NPL_UI_HAS_ALSA=1)
+    list(APPEND _npl_ui_includes ${NPL_UI_ALSA_INCLUDE_DIRS})
+    list(APPEND _npl_ui_libs ${NPL_UI_ALSA_LIBRARIES})
   endif()
   if(NPL_UI_X11_FOUND)
     list(APPEND _npl_ui_includes ${NPL_UI_X11_INCLUDE_DIRS})
