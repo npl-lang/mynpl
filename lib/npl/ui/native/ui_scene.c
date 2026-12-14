@@ -26,6 +26,7 @@ static NplUiSceneNode *g_nodes;
 static int32_t g_cap;
 static int g_active_anims;
 static int g_active_osc;
+static int g_active_tweens;
 static double g_anim_clock;
 static double g_last_wall;
 static int g_have_wall;
@@ -89,6 +90,11 @@ int npl_ui_scene_node_create(int32_t id, int32_t kind)
     n->kind = kind;
     n->parent = -1;
     n->style.corner_style = -1;
+    n->style.r1 = -1.0f;
+    n->style.r2 = -1.0f;
+    n->style.r3 = -1.0f;
+    n->style.shadow_ox = 0.0f;
+    n->style.shadow_oy = 2.0f;
     n->spec.width = -1.0f;
     n->spec.height = -1.0f;
     n->spec.min_w = -1.0f;
@@ -252,6 +258,10 @@ void npl_ui_scene_node_destroy(int32_t id)
         if (n->osc[i].active) {
             n->osc[i].active = 0;
             if (g_active_osc > 0) g_active_osc--;
+        }
+        if (n->tween[i].active) {
+            n->tween[i].active = 0;
+            if (g_active_tweens > 0) g_active_tweens--;
         }
     }
     free(n->children);
@@ -438,6 +448,78 @@ int npl_ui_scene_animate_spring(int32_t id, int32_t channel, float target,
     n->anim[channel].target = target;
     n->anim[channel].stiffness = stiffness > 0.0f ? stiffness : 380.0f;
     n->anim[channel].damping = damping > 0.0f ? damping : 28.0f;
+    if (n->tween[channel].active) {
+        n->tween[channel].active = 0;
+        if (g_active_tweens > 0) g_active_tweens--;
+    }
+    return 0;
+}
+
+static float cubic_bezier_sample(float a, float b, float t)
+{
+    float u = 1.0f - t;
+    return 3.0f * u * u * t * a + 3.0f * u * t * t * b + t * t * t;
+}
+
+static float cubic_bezier_deriv(float a, float b, float t)
+{
+    float u = 1.0f - t;
+    return 3.0f * u * u * a + 6.0f * u * t * (b - a) + 3.0f * t * t * (1.0f - b);
+}
+
+static float cubic_bezier_eval(float x, float x1, float y1, float x2, float y2)
+{
+    float t = x;
+    int i;
+    if (x <= 0.0f) return 0.0f;
+    if (x >= 1.0f) return 1.0f;
+    for (i = 0; i < 6; i++) {
+        float err = cubic_bezier_sample(x1, x2, t) - x;
+        float d = cubic_bezier_deriv(x1, x2, t);
+        if (fabsf(err) < 1e-5f) break;
+        if (fabsf(d) < 1e-6f) break;
+        t -= err / d;
+        if (t < 0.0f) t = 0.0f;
+        if (t > 1.0f) t = 1.0f;
+    }
+    return cubic_bezier_sample(y1, y2, t);
+}
+
+int npl_ui_scene_animate_tween(int32_t id, int32_t channel, float target,
+                               float duration, float x1, float y1,
+                               float x2, float y2)
+{
+    NplUiSceneNode *n = scene_node(id);
+    if (!n || channel < 0 || channel > 3) return -1;
+    if (n->anim[channel].active) {
+        n->anim[channel].active = 0;
+        n->anim[channel].vel = 0.0f;
+        if (g_active_anims > 0) g_active_anims--;
+    }
+    if (n->osc[channel].active) {
+        n->osc[channel].active = 0;
+        if (g_active_osc > 0) g_active_osc--;
+    }
+    if (!(duration > 0.001f)) {
+        if (n->tween[channel].active) {
+            n->tween[channel].active = 0;
+            if (g_active_tweens > 0) g_active_tweens--;
+        }
+        channel_store(n, channel, target);
+        return 0;
+    }
+    if (!n->tween[channel].active) {
+        n->tween[channel].active = 1;
+        g_active_tweens++;
+    }
+    n->tween[channel].start = channel_value(n, channel);
+    n->tween[channel].target = target;
+    n->tween[channel].elapsed = 0.0f;
+    n->tween[channel].duration = duration;
+    n->tween[channel].x1 = x1;
+    n->tween[channel].y1 = y1;
+    n->tween[channel].x2 = x2;
+    n->tween[channel].y2 = y2;
     return 0;
 }
 
@@ -469,6 +551,23 @@ int npl_ui_scene_tick(float dt)
                                        (float)g_anim_clock * n->osc[c].freq));
                 continue;
             }
+            if (n->tween[c].active) {
+                float u, eased;
+                n->tween[c].elapsed += dt;
+                u = n->tween[c].elapsed / n->tween[c].duration;
+                if (u >= 1.0f) {
+                    channel_store(n, c, n->tween[c].target);
+                    n->tween[c].active = 0;
+                    if (g_active_tweens > 0) g_active_tweens--;
+                } else {
+                    eased = cubic_bezier_eval(u, n->tween[c].x1, n->tween[c].y1,
+                                              n->tween[c].x2, n->tween[c].y2);
+                    channel_store(n, c,
+                                  n->tween[c].start +
+                                  (n->tween[c].target - n->tween[c].start) * eased);
+                }
+                continue;
+            }
             if (!n->anim[c].active) continue;
             {
                 int steps = (int)ceilf(dt / (1.0f / 240.0f));
@@ -496,12 +595,12 @@ int npl_ui_scene_tick(float dt)
         }
     }
     g_anim_clock += dt;
-    return g_active_anims + g_active_osc;
+    return g_active_anims + g_active_osc + g_active_tweens;
 }
 
 int npl_ui_scene_active_anims(void)
 {
-    return g_active_anims + g_active_osc;
+    return g_active_anims + g_active_osc + g_active_tweens;
 }
 
 void npl_ui_scene_set_corner_style(int32_t corner)
@@ -578,35 +677,45 @@ static uint32_t alpha_mul(uint32_t color, float opacity)
 }
 
 static void emit_quad(SceneWriter *out, float x, float y, float w, float h,
-                      float radius, uint32_t bg, uint32_t bg2,
+                      float r0, float r1, float r2, float r3,
+                      uint32_t bg, uint32_t bg2,
                       uint32_t border, float border_w, uint32_t shadow,
-                      float shadow_blur, float opacity, int32_t corner)
+                      float shadow_blur, float shadow_ox, float shadow_oy,
+                      float opacity, int32_t corner)
 {
     NplUiQuadWire q;
     memset(&q, 0, sizeof(q));
     q.x = x; q.y = y; q.w = w; q.h = h;
-    q.r0 = q.r1 = q.r2 = q.r3 = radius;
+    q.r0 = r0;
+    q.r1 = r1 >= 0.0f ? r1 : r0;
+    q.r2 = r2 >= 0.0f ? r2 : r0;
+    q.r3 = r3 >= 0.0f ? r3 : r0;
     q.fill_rgba = alpha_mul(bg, opacity);
     q.fill_rgba2 = alpha_mul(bg2, opacity);
     q.border_rgba = alpha_mul(border, opacity);
     q.shadow_rgba = alpha_mul(shadow, opacity);
     q.border_width = border_w;
     q.shadow_blur = shadow_blur;
-    q.shadow_oy = 2.0f;
+    q.shadow_ox = shadow_ox;
+    q.shadow_oy = shadow_oy;
     q.corner = corner >= 0 ? (uint32_t)corner : (uint32_t)g_corner_style;
     writer_u32(out, NPL_UI_CMD_QUAD);
     writer_bytes(out, &q, sizeof(q));
 }
 
 static void emit_glass(SceneWriter *out, float x, float y, float w, float h,
-                       float radius, float edge, float strength,
+                       float r0, float r1, float r2, float r3,
+                       float edge, float strength,
                        float dispersion, uint32_t tint, uint32_t rim,
                        float opacity, int32_t corner)
 {
     NplUiGlassWire g;
     memset(&g, 0, sizeof(g));
     g.x = x; g.y = y; g.w = w; g.h = h;
-    g.r0 = g.r1 = g.r2 = g.r3 = radius;
+    g.r0 = r0;
+    g.r1 = r1 >= 0.0f ? r1 : r0;
+    g.r2 = r2 >= 0.0f ? r2 : r0;
+    g.r3 = r3 >= 0.0f ? r3 : r0;
     g.tint_rgba = alpha_mul(tint, opacity);
     g.rim_rgba = alpha_mul(rim, opacity);
     g.edge_width = edge;
@@ -657,13 +766,16 @@ static void paint_node(int32_t id, float ox, float oy, float inherited,
     }
     if (n->style.bg || n->style.border_w > 0.0f || n->style.shadow_blur > 0.0f) {
         emit_quad(w, x, y, n->rect.w * n->sx, n->rect.h * n->sy,
-                  n->style.radius, n->style.bg, n->style.bg2,
+                  n->style.radius, n->style.r1, n->style.r2, n->style.r3,
+                  n->style.bg, n->style.bg2,
                   n->style.border, n->style.border_w, n->style.shadow,
-                  n->style.shadow_blur, op, n->style.corner_style);
+                  n->style.shadow_blur, n->style.shadow_ox, n->style.shadow_oy,
+                  op, n->style.corner_style);
     }
     if (n->style.glass > 0) {
         emit_glass(w, x, y, n->rect.w * n->sx, n->rect.h * n->sy,
-                   n->style.radius, n->style.glass_edge,
+                   n->style.radius, n->style.r1, n->style.r2, n->style.r3,
+                   n->style.glass_edge,
                    n->style.glass_strength, n->style.glass_dispersion,
                    n->style.glass_tint, n->style.glass_rim, op,
                    n->style.corner_style);
@@ -850,5 +962,3 @@ void npl_ui_scene_live_resize_cb(void *userdata, int phys_w, int phys_h,
     npl_ui_text_frame_end();
     npl_ui_slot_release(slot);
 }
-
-

@@ -650,6 +650,19 @@ NplVal npl_ui_scene_animate_spring_ffi(NplVal id_v, NplVal ch_v, NplVal target_v
         (float)npl_real_double(d_v)));
 }
 
+/* (ui-scene-animate-tween id channel target duration x1 y1 x2 y2) -> 0 or -1 */
+NplVal npl_ui_scene_animate_tween_ffi(NplVal id_v, NplVal ch_v, NplVal target_v,
+                                      NplVal dur_v, NplVal x1_v, NplVal y1_v,
+                                      NplVal x2_v, NplVal y2_v)
+{
+    if (!npl_is_fixnum(id_v) || !npl_is_fixnum(ch_v)) return npl_fixnum(-1);
+    return npl_fixnum(npl_ui_scene_animate_tween(
+        (int32_t)npl_fixnum_value(id_v), (int32_t)npl_fixnum_value(ch_v),
+        (float)npl_real_double(target_v), (float)npl_real_double(dur_v),
+        (float)npl_real_double(x1_v), (float)npl_real_double(y1_v),
+        (float)npl_real_double(x2_v), (float)npl_real_double(y2_v)));
+}
+
 /* (ui-scene-oscillate id channel base amp freq phase) -> 0/-1
  * (ui-scene-oscillate-stop id channel) -> 0/-1 */
 NplVal npl_ui_scene_oscillate_ffi(NplVal id_v, NplVal ch_v, NplVal base_v,
