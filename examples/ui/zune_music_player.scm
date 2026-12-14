@@ -371,6 +371,53 @@
             (painter-quad! p 8.0 (- 18.0 b1) 3.0 b1 #xFFFFFFFF 0.0)
             (painter-quad! p 14.0 (- 18.0 b2) 3.0 b2 #xFFFFFFFF 0.0)))))
 
+    ;; Viewport height available between Header(72) and Transport(78)
+    (define (body-h)
+      (max 240.0 (- (vector-ref (signal-get window-size-signal) 1) 150.0)))
+
+    ;; Clipped, mouse-wheel-scrollable vertical container with auto-computed max-scroll
+    ;; and visible scrollbar. Explicit height prevents overflowing over sibling headers;
+    ;; inner flex-shrink 0 prevents row squashing when content exceeds one screen.
+    (define (nune-scroll-box height-fn gap-px . children)
+      (let* ((scroll-y-sig (make-signal 0.0))
+             (inner (mount-vnode `(box (direction column flex-shrink 0 gap ,gap-px padding (0 10 14 0))
+                                     ,@children)))
+             (node (mount-vnode `(scroll-view (height ,height-fn flex-shrink 0 direction column clip #t)
+                                   ,inner))))
+        (define (compute-max-scroll)
+          (max 0.0 (- (node-rect-h inner) (node-rect-h node))))
+        (create-effect
+          (lambda ()
+            (let* ((ms (compute-max-scroll))
+                   (sy (max 0.0 (min ms (signal-get scroll-y-sig)))))
+              (node-scroll-set! node 0.0 sy))))
+        (node-prop-set! node 'on-wheel
+          (lambda (ev)
+            (let* ((dy (cadr ev))
+                   (ms (compute-max-scroll))
+                   (cur (untrack (lambda () (signal-get scroll-y-sig))))
+                   (nxt (max 0.0 (min ms (- cur dy)))))
+              (signal-set! scroll-y-sig nxt)
+              'stop)))
+        (node-prop-set! node 'on-paint
+          (lambda (dl x y w h)
+            (let ((ms (compute-max-scroll)))
+              (if (and (> ms 1.0) (> h 0.0))
+                  (let* ((sy (max 0.0 (min ms (untrack (lambda () (signal-get scroll-y-sig))))))
+                         (content-h (+ h ms))
+                         (thumb-h (max 28.0 (* h (/ h content-h))))
+                         (travel (max 0.0 (- h thumb-h)))
+                         (ratio (min 1.0 (/ sy ms)))
+                         (tx (- (+ x w) 5.0))
+                         (dark? (untrack (lambda () (signal-get dark-sig)))))
+                    (draw-quad! dl tx y 4.0 h (if dark? #xFFFFFF18 #x00000014) 2.0)
+                    (draw-quad! dl tx (+ y (* travel ratio)) 4.0 thumb-h
+                                (if dark? #xFFFFFF66 #x00000048) 2.0))))))
+        (create-effect
+          (lambda ()
+            (node-prop-set! node 'scroll-rev (signal-get scroll-y-sig))))
+        node))
+
     (define (current-track)
       (signal-get current-track-sig))
 
@@ -714,7 +761,7 @@
         `(box (flex 1 direction column gap 20 padding (8 32 16 32)
                ,@(nune-enter (* 42.0 dir) 0.0 1.0 nune-metro-decel))
            ;; Top Search & Status Bar
-           (box (direction row align center gap 12)
+           (box (height 36 flex-shrink 0 direction row align center gap 12)
              (box (width 360 height 36 direction row align center padding (0 10)
                    bg ,(lambda () (ncol dark-sig 'surface))
                    border-width 1.0 border-color ,(lambda () (ncol dark-sig 'border)))
@@ -792,14 +839,14 @@
 
              ;; Right Column: Live Playlist (click title to play, click artist/album to jump!)
              (box (flex 1 direction column gap 10 clip #t)
-               (box (direction row justify space-between align center)
+               (box (height 18 flex-shrink 0 direction row justify space-between align center)
                  (text (font-size 11.0 weight 700 wrap none
                         color ,(lambda () (ncol dark-sig 'muted)))
                        ,(lambda () (signal-get chart-name-sig)))
                  (text (font-size 11.0 weight 600 wrap none color ,NUNE-MAGENTA)
                        "CLICK TRACK TO PLAY · ARTIST / ALBUM TO EXPLORE"))
-               (box (flex 1 direction column gap 2 scroll #t clip #t)
-                 ,(ui-for
+               ,(nune-scroll-box (lambda () (max 140.0 (- (body-h) 114.0))) 2
+                  (ui-for
                     (make-computed
                       (lambda ()
                         (let loop ((xs (signal-get tracks-sig)) (i 0) (acc '()))
@@ -895,7 +942,7 @@
         `(box (flex 1 direction column gap 12 padding (6 32 14 32) clip #t
                ,@(nune-enter (* 48.0 dir) 0.0 1.0 nune-metro-decel))
            ;; Collection Sub-Navigation Bar (ALL | ARTISTS | ALBUMS | SONGS | FAVORITES)
-           (box (height 32 direction row align center justify space-between)
+           (box (height 32 flex-shrink 0 direction row align center justify space-between)
              (box (direction row align center gap 8)
                ,(col-subtab-item 'overview  "ALL · 三栏")
                ,(col-subtab-item 'artists   "ARTISTS · 艺术家")
@@ -910,8 +957,8 @@
               (lambda ()
                 `(box (flex 1 direction row gap 22 clip #t)
                    ;; Column 1: ARTISTS
-                   (box (width 196 direction column gap 8 clip #t)
-                     (box (direction row justify space-between align center)
+                   (box (width 196 flex-shrink 0 direction column gap 8 clip #t)
+                     (box (height 20 flex-shrink 0 direction row justify space-between align center)
                        (text (font-size 11.0 weight 700 wrap none color ,(lambda () (ncol dark-sig 'muted)))
                              "ARTISTS")
                        ,(ui-show (make-computed (lambda () (not (string=? (signal-get selected-artist) "ALL ARTISTS"))))
@@ -932,8 +979,8 @@
                                        transition (,nune-spring-snappy))
                                    (text (font-size 10.0 weight 700 wrap none color #xFFFFFFFF)
                                          "PROFILE →")))))))
-                     (box (flex 1 direction column gap 2 scroll #t clip #t)
-                       ,(pressable
+                     ,(nune-scroll-box (lambda () (max 140.0 (- (body-h) 96.0))) 2
+                        (pressable
                           (lambda (_) (signal-set! selected-artist "ALL ARTISTS"))
                           (lambda (h _a _f)
                             `(box (height 30 padding (0 8) justify center
@@ -946,7 +993,7 @@
                                                    NUNE-MAGENTA
                                                    (ncol dark-sig 'text))))
                                      "ALL ARTISTS"))))
-                       ,(ui-for unique-artists
+                        (ui-for unique-artists
                           (lambda (ar) (list-ref ar 1))
                           (lambda (ar-sig)
                             (let* ((ar (untrack (lambda () (signal-get ar-sig))))
@@ -979,24 +1026,26 @@
                                                "→"))))))))))
 
                    ;; Column 2: ALBUMS (2-column scrollable Metro Square Tile Grid; click -> Album View)
-                   (box (width 248 direction column gap 8 clip #t)
-                     (text (font-size 11.0 weight 700 wrap none color ,(lambda () (ncol dark-sig 'muted)))
-                           "ALBUMS · CLICK TO OPEN")
-                     (box (flex 1 direction column gap 10 scroll #t clip #t)
-                       ,(ui-for
+                   (box (width 256 flex-shrink 0 direction column gap 8 clip #t)
+                     (box (height 20 flex-shrink 0 justify center)
+                       (text (font-size 11.0 weight 700 wrap none color ,(lambda () (ncol dark-sig 'muted)))
+                             "ALBUMS · CLICK TO OPEN"))
+                     ,(nune-scroll-box (lambda () (max 140.0 (- (body-h) 96.0))) 0
+                        (ui-for
                           (make-computed (lambda () (chunk-rows (signal-get filtered-albums) 2)))
                           (lambda (row) (list-ref (car row) 1))
                           (lambda (row-sig)
                             (let ((row (untrack (lambda () (signal-get row-sig)))))
-                              `(box (direction row gap 10)
+                              `(box (direction row flex-shrink 0 gap 10 margin (0 0 10 0))
                                  ,@(map (lambda (al) (nune-album-card al 116)) row)))))))
 
                    ;; Column 3: SONGS (scrollable; click title to play, artist/album to jump!)
                    (box (flex 1 direction column gap 8 clip #t)
-                     (text (font-size 11.0 weight 700 wrap none color ,(lambda () (ncol dark-sig 'muted)))
-                           "SONGS")
-                     (box (flex 1 direction column gap 2 scroll #t clip #t)
-                       ,(ui-for filtered-tracks
+                     (box (height 20 flex-shrink 0 justify center)
+                       (text (font-size 11.0 weight 700 wrap none color ,(lambda () (ncol dark-sig 'muted)))
+                             "SONGS"))
+                     ,(nune-scroll-box (lambda () (max 140.0 (- (body-h) 96.0))) 2
+                        (ui-for filtered-tracks
                           (lambda (p) (ncm-track-id (cdr p)))
                           (lambda (pair-sig)
                             (let* ((p (untrack (lambda () (signal-get pair-sig))))
@@ -1033,35 +1082,32 @@
            ;; Sub-view B: Dedicated ARTISTS Grid
            ,(ui-show (make-computed (lambda () (eq? (signal-get col-tab-sig) 'artists)))
               (lambda ()
-                `(box (flex 1 direction column gap 12 scroll #t clip #t
-                       ,@(nune-enter 0.0 14.0 1.0 nune-metro-decel))
-                   ,(ui-for
-                      (make-computed (lambda () (chunk-rows (signal-get unique-artists) 5)))
-                      (lambda (row) (list-ref (car row) 1))
-                      (lambda (row-sig)
-                        (let ((row (untrack (lambda () (signal-get row-sig)))))
-                          `(box (direction row gap 12)
-                             ,@(map nune-artist-card row))))))))
+                (nune-scroll-box (lambda () (max 140.0 (- (body-h) 68.0))) 0
+                  (ui-for
+                    (make-computed (lambda () (chunk-rows (signal-get unique-artists) 5)))
+                    (lambda (row) (list-ref (car row) 1))
+                    (lambda (row-sig)
+                      (let ((row (untrack (lambda () (signal-get row-sig)))))
+                        `(box (direction row flex-shrink 0 gap 12 margin (0 0 12 0))
+                           ,@(map nune-artist-card row))))))))
 
            ;; Sub-view C: Dedicated ALBUMS Wall
            ,(ui-show (make-computed (lambda () (eq? (signal-get col-tab-sig) 'albums)))
               (lambda ()
-                `(box (flex 1 direction column gap 14 scroll #t clip #t
-                       ,@(nune-enter 0.0 14.0 1.0 nune-metro-decel))
-                   ,(ui-for
-                      (make-computed (lambda () (chunk-rows (signal-get unique-albums) 6)))
-                      (lambda (row) (list-ref (car row) 1))
-                      (lambda (row-sig)
-                        (let ((row (untrack (lambda () (signal-get row-sig)))))
-                          `(box (direction row gap 14)
-                             ,@(map (lambda (al) (nune-album-card al 172)) row))))))))
+                (nune-scroll-box (lambda () (max 140.0 (- (body-h) 68.0))) 0
+                  (ui-for
+                    (make-computed (lambda () (chunk-rows (signal-get unique-albums) 6)))
+                    (lambda (row) (list-ref (car row) 1))
+                    (lambda (row-sig)
+                      (let ((row (untrack (lambda () (signal-get row-sig)))))
+                        `(box (direction row flex-shrink 0 gap 14 margin (0 0 14 0))
+                           ,@(map (lambda (al) (nune-album-card al 172)) row))))))))
 
            ;; Sub-view D: Dedicated SONGS Full Table
            ,(ui-show (make-computed (lambda () (eq? (signal-get col-tab-sig) 'songs)))
               (lambda ()
-                `(box (flex 1 direction column gap 2 scroll #t clip #t
-                       ,@(nune-enter 0.0 14.0 1.0 nune-metro-decel))
-                   ,(ui-for
+                (nune-scroll-box (lambda () (max 140.0 (- (body-h) 68.0))) 2
+                  (ui-for
                       (make-computed
                         (lambda ()
                           (let loop ((xs (signal-get tracks-sig)) (i 0) (acc '()))
@@ -1107,9 +1153,8 @@
            ;; Sub-view E: FAVORITES
            ,(ui-show (make-computed (lambda () (eq? (signal-get col-tab-sig) 'favorites)))
               (lambda ()
-                `(box (flex 1 direction column gap 4 scroll #t clip #t
-                       ,@(nune-enter 0.0 14.0 1.0 nune-metro-decel))
-                   ,(ui-for favorite-tracks
+                (nune-scroll-box (lambda () (max 140.0 (- (body-h) 68.0))) 4
+                  (ui-for favorite-tracks
                       (lambda (p) (ncm-track-id (cdr p)))
                       (lambda (pair-sig)
                         (let* ((p (untrack (lambda () (signal-get pair-sig))))
@@ -1152,7 +1197,7 @@
         `(box (flex 1 direction column gap 18 padding (12 36 16 36) clip #t
                ,@(nune-enter (* 48.0 dir) 0.0 1.0 nune-metro-decel))
            ;; Top Breadcrumb + Metro Artist Header
-           (box (direction row align center justify space-between)
+           (box (height 94 flex-shrink 0 direction row align center justify space-between)
              (box (direction column gap 6)
                ,(pressable (lambda (_) (switch-view! (untrack (lambda () (signal-get prev-view-sig)))))
                   (lambda (h _a _f)
@@ -1203,24 +1248,26 @@
            ;; Body: Left Albums Grid + Right Top Songs List
            (box (flex 1 direction row gap 28 clip #t)
              ;; Albums by Artist
-             (box (width 320 direction column gap 10 clip #t)
-               (text (font-size 11.0 weight 700 wrap none color ,(lambda () (ncol dark-sig 'muted)))
-                     "ALBUMS")
-               (box (flex 1 direction column gap 10 scroll #t clip #t)
-                 ,(ui-for
+             (box (width 326 flex-shrink 0 direction column gap 10 clip #t)
+               (box (height 18 flex-shrink 0 justify center)
+                 (text (font-size 11.0 weight 700 wrap none color ,(lambda () (ncol dark-sig 'muted)))
+                       "ALBUMS"))
+               ,(nune-scroll-box (lambda () (max 140.0 (- (body-h) 172.0))) 0
+                  (ui-for
                     (make-computed (lambda () (chunk-rows (signal-get artist-albums) 2)))
                     (lambda (row) (list-ref (car row) 1))
                     (lambda (row-sig)
                       (let ((row (untrack (lambda () (signal-get row-sig)))))
-                        `(box (direction row gap 10)
+                        `(box (direction row flex-shrink 0 gap 10 margin (0 0 10 0))
                            ,@(map (lambda (al) (nune-album-card al 148)) row)))))))
 
              ;; Top Songs by Artist
              (box (flex 1 direction column gap 10 clip #t)
-               (text (font-size 11.0 weight 700 wrap none color ,(lambda () (ncol dark-sig 'muted)))
-                     "TOP SONGS")
-               (box (flex 1 direction column gap 2 scroll #t clip #t)
-                 ,(ui-for
+               (box (height 18 flex-shrink 0 justify center)
+                 (text (font-size 11.0 weight 700 wrap none color ,(lambda () (ncol dark-sig 'muted)))
+                       "TOP SONGS"))
+               ,(nune-scroll-box (lambda () (max 140.0 (- (body-h) 172.0))) 2
+                  (ui-for
                     (make-computed
                       (lambda ()
                         (let loop ((xs (signal-get artist-tracks-sig)) (i 0) (acc '()))
@@ -1317,10 +1364,11 @@
 
            ;; Right: Numbered Album Tracklist
            (box (flex 1 direction column gap 10 clip #t)
-             (text (font-size 11.0 weight 700 wrap none color ,(lambda () (ncol dark-sig 'muted)))
-                   "TRACKLIST")
-             (box (flex 1 direction column gap 2 scroll #t clip #t)
-               ,(ui-for
+             (box (height 18 flex-shrink 0 justify center)
+               (text (font-size 11.0 weight 700 wrap none color ,(lambda () (ncol dark-sig 'muted)))
+                     "TRACKLIST"))
+             ,(nune-scroll-box (lambda () (max 140.0 (- (body-h) 66.0))) 2
+                (ui-for
                   (make-computed
                     (lambda ()
                       (let loop ((xs (signal-get album-tracks-sig)) (i 0) (acc '()))
@@ -1467,7 +1515,7 @@
 
     ;; ---- Persistent Bottom Transport Bar ------------------------------
     (define (build-transport-bar)
-      `(box (height 78 direction column
+      `(box (height 78 flex-shrink 0 direction column
              bg ,(lambda () (ncol dark-sig 'bar-bg))
              border-width 1.0 border-color ,(lambda () (ncol dark-sig 'border)))
          ;; Full-width Orangenta Interactive Scrub Bar
@@ -1681,9 +1729,10 @@
             (lambda ()
               (let loop ()
                 (virtual-thread-sleep! 0.05)
-                (ui-enqueue-main!
-                  (lambda ()
-                    (if (and (> audio-handle 0)
+                (if (> audio-handle 0)
+                    (ui-enqueue-main!
+                      (lambda ()
+                        (if (and (> audio-handle 0)
                              (= (ui-audio-status audio-handle status-bv) 0))
                         (let ((pl (= (bv-ref-i32-le status-bv 0) 1))
                               (ended (= (bv-ref-i32-le status-bv 4) 1))
@@ -1705,7 +1754,7 @@
                                   ((eq? rep 'one)
                                    (play-from-list! (untrack (lambda () (signal-get queue-sig)))
                                                     (untrack (lambda () (signal-get current-idx-sig)))))
-                                  ((eq? rep 'all) (next-track!)))))))))
+                                  ((eq? rep 'all) (next-track!))))))))))
                 (loop)))
             #f)))
 
@@ -1713,7 +1762,7 @@
            height ,(lambda () (vector-ref (signal-get window-size-signal) 1))
            direction column bg ,(lambda () (ncol dark-sig 'bg)))
        ;; Top Nune Header: Wordmark + Lowercase Panorama Pivot + Theme Toggle
-       (box (height 72 direction row align center justify space-between padding (14 32 8 32) clip #t)
+       (box (height 72 flex-shrink 0 direction row align center justify space-between padding (14 32 8 32) clip #t)
          (box (direction row align center gap 28)
            ;; Nune Gem Accent + Wordmark
            (box (direction row align center gap 8)
@@ -1740,8 +1789,7 @@
                        ,(lambda () (if (signal-get dark-sig) "LIGHT CANVAS" "DARK CANVAS")))))))
 
        ;; Active Pivot Body (exact height = window - header(72) - transport(78))
-       (box (height ,(lambda ()
-                       (max 240.0 (- (vector-ref (signal-get window-size-signal) 1) 150.0)))
+       (box (height ,body-h flex-shrink 0
              direction column clip #t)
          ,(ui-show (make-computed (lambda () (eq? (signal-get view-sig) 'quickplay)))
             build-quickplay-view)
