@@ -14,8 +14,8 @@
           node-append-child! node-remove-child! node-replace-children!
           node-rect-x node-rect-y node-rect-w node-rect-h
           node-scroll-x node-scroll-y node-scroll-set!
-          node-focused? node-hovered? node-active?
-          node-focused-set! node-hovered-set! node-active-set!
+          node-focused? node-focus-visible? node-hovered? node-active?
+          node-focused-set! node-focus-visible-set! node-hovered-set! node-active-set!
           make-scene-root scene-root? scene-root-node
           scene-root-focused scene-root-focus!
           scene-root-hovered
@@ -87,7 +87,7 @@
       (%make-scene-node id kind parent children props dirty
                         rx ry rw rh scroll-x scroll-y
                         tx ty sx sy rot opacity
-                        hovered? active? focused? layout-boundary?)
+                        hovered? active? focused? focus-visible? layout-boundary?)
       scene-node?
       (id node-id)
       (kind node-kind)
@@ -110,6 +110,7 @@
       (hovered? node-hovered? node-hovered-set!)
       (active? node-active? node-active-set!)
       (focused? node-focused? node-focused-set!)
+      (focus-visible? node-focus-visible? node-focus-visible-set!)
       (layout-boundary? node-layout-boundary? node-layout-boundary-set!))
 
     (define (kind-code kind)
@@ -124,6 +125,7 @@
     (define layout-spec-buf (make-bytevector 100 0))
     (define scene-style-buf (make-bytevector 96 0))
     (define scene-paint-buf (make-bytevector (* 1024 1024) 0))
+    (define scene-layout-dirty #t)
     (define scene-paint-dirty #t)
     (define scene-custom-dl (make-draw-list 65536))
 
@@ -146,9 +148,10 @@
                                      (bit-or DIRTY-LAYOUT DIRTY-PAINT)
                                      0.0 0.0 0.0 0.0 0.0 0.0
                                      0.0 0.0 1.0 1.0 0.0 1.0
-                                     #f #f #f #f)))
+                                     #f #f #f #f #f)))
         (hash-table-set! node-table id node)
         (set! scene-dirty #t)
+        (set! scene-layout-dirty #t)
         (set! scene-paint-dirty #t)
         (if (ui-native-available?)
             (ui-scene-node-create id (kind-code kind)))
@@ -216,6 +219,8 @@
 
     (define (node-mark-dirty! node flag)
       (set! scene-dirty #t)
+      (if (> (bit-and flag DIRTY-LAYOUT) 0)
+          (set! scene-layout-dirty #t))
       (if (> (bit-and flag DIRTY-PAINT) 0)
           (set! scene-paint-dirty #t))
       (node-dirty-set! node (bit-or (node-dirty node) flag))
@@ -424,13 +429,15 @@
                         (make-bytevector (* 256 32) 0)
                         0.0 0.0))
 
-    (define (scene-root-focus! sr node)
-      (let ((prev (scene-root-focused sr)))
+    (define (scene-root-focus! sr node . opt-visible)
+      (let ((prev (scene-root-focused sr))
+            (vis? (if (pair? opt-visible) (car opt-visible) #f)))
         (if (not (eq? prev node))
             (begin
               (if prev
                   (begin
                     (node-focused-set! prev #f)
+                    (node-focus-visible-set! prev #f)
                     (node-mark-dirty! prev DIRTY-PAINT)
                     (let ((cb (node-prop-ref prev 'on-blur #f)))
                       (if cb (cb prev)))))
@@ -438,9 +445,16 @@
               (if node
                   (begin
                     (node-focused-set! node #t)
+                    (node-focus-visible-set! node vis?)
                     (node-mark-dirty! node DIRTY-PAINT)
                     (let ((cb (node-prop-ref node 'on-focus #f)))
-                      (if cb (cb node)))))))))
+                      (if cb (cb node))))))
+            (if (and node (not (eq? (node-focus-visible? node) vis?)))
+                (begin
+                  (node-focus-visible-set! node vis?)
+                  (node-mark-dirty! node DIRTY-PAINT)
+                  (let ((cb (node-prop-ref node 'on-focus #f)))
+                    (if cb (cb node))))))))
 
     ;; Flatten tree into a parallel vector for the C99 layout solver.
     ;; Pre-order with a counter keeps this O(N) (the old append was O(N^2)).
@@ -592,16 +606,21 @@
                                (op (node-opacity node)))
                           (if (or (not (= dx 0.0)) (not (= dy 0.0))
                                   (not (= sx0 1.0)) (not (= sy0 1.0)))
-                              (begin
-                                (ui-scene-node-set-transform
-                                  (node-id node) (+ tx dx) (+ ty dy)
-                                  (* sx sx0) (* sy sy0) op)
+                              (let* ((tr (node-prop-ref node 'transition #f))
+                                     (stiff (let ((p (and (list? tr) (memq 'stiffness tr))))
+                                              (if (and p (pair? (cdr p))) (inexact (cadr p)) 380.0)))
+                                     (damp (let ((p (and (list? tr) (memq 'damping tr))))
+                                             (if (and p (pair? (cdr p))) (inexact (cadr p)) 28.0))))
+                                (if (ui-native-available?)
+                                    (ui-scene-node-set-transform
+                                      (node-id node) (+ tx dx) (+ ty dy)
+                                      (* sx sx0) (* sy sy0) op))
                                 (node-animate-spring-vel!
-                                  node 0 (+ tx dx) 0.0 tx 380.0 28.0)
+                                  node 0 (+ tx dx) 0.0 tx stiff damp)
                                 (node-animate-spring-vel!
-                                  node 1 (+ ty dy) 0.0 ty 380.0 28.0)
+                                  node 1 (+ ty dy) 0.0 ty stiff damp)
                                 (node-animate-spring-vel!
-                                  node 2 (* sx sx0) 0.0 sx 380.0 28.0)
+                                  node 2 (* sx sx0) 0.0 sx stiff damp)
                                 (set! scene-paint-dirty #t)))))
                     (hash-table-set! flip-rect-table (node-id node)
                                      (list nx ny nw nh))))
@@ -610,7 +629,8 @@
     (define (scene-layout! sr width height)
       (let* ((root (scene-root-node sr))
              (need-layout?
-              (or (> (bit-and (node-dirty root) DIRTY-LAYOUT) 0)
+              (or scene-layout-dirty
+                  (> (bit-and (node-dirty root) DIRTY-LAYOUT) 0)
                   (not (= width (sr-last-w sr)))
                   (not (= height (sr-last-h sr))))))
         (if need-layout?
@@ -686,6 +706,7 @@
               (if need-layout? (apply-layout-flip! flat n rbuf))
               (if need-layout?
                   (begin
+                    (set! scene-layout-dirty #f)
                     (sr-last-w-set! sr width)
                     (sr-last-h-set! sr height)))))))
 
@@ -903,18 +924,29 @@
            (if (not cap)
                (let ((prev (scene-root-hovered sr)))
                  (if (not (eq? prev hit))
-                     (begin
-                       (if prev
-                           (begin
-                             (node-hovered-set! prev #f)
-                             (let ((cb (node-prop-ref prev 'on-hover-change #f)))
-                               (if cb (cb #f)))))
-                       (scene-root-hovered-set! sr hit)
-                       (if hit
-                           (begin
-                             (node-hovered-set! hit #t)
-                             (let ((cb (node-prop-ref hit 'on-hover-change #f)))
-                               (if cb (cb #t)))))))))
+                     (let ((ancestors
+                            (lambda (n)
+                              (let loop ((cur n) (acc '()))
+                                (if cur (loop (node-parent cur) (cons cur acc)) acc)))))
+                       (let ((old-chain (ancestors prev))
+                             (new-chain (ancestors hit)))
+                         (for-each
+                           (lambda (n)
+                             (if (not (memq n new-chain))
+                                 (begin
+                                   (node-hovered-set! n #f)
+                                   (let ((cb (node-prop-ref n 'on-hover-change #f)))
+                                     (if cb (cb #f))))))
+                           (reverse old-chain))
+                         (scene-root-hovered-set! sr hit)
+                         (for-each
+                           (lambda (n)
+                             (if (not (memq n old-chain))
+                                 (begin
+                                   (node-hovered-set! n #t)
+                                   (let ((cb (node-prop-ref n 'on-hover-change #f)))
+                                     (if cb (cb #t))))))
+                           new-chain))))))
            (if hit (bubble-event hit 'on-mouse-move (list mx my mods))))
           ((= type EVT-MOUSE-DOWN)
            (if hit
@@ -922,8 +954,7 @@
                  ;; A leaf (e.g. the text inside an input) is not focusable
                  ;; itself; focus the nearest focusable ancestor.
                  (let ((focus (find-focusable hit)))
-                   (if (not (eq? focus (scene-root-focused sr)))
-                       (scene-root-focus! sr focus)))
+                   (scene-root-focus! sr focus #f))
                  (if (node-prop-ref hit 'capture-pointer #f)
                      (scene-root-capture! sr hit))
                  (node-active-set! hit #t)
@@ -984,8 +1015,8 @@
             (let ((ordered (if reverse? (reverse focs) focs)))
               (let loop ((lst ordered))
                 (cond
-                  ((null? lst) (scene-root-focus! sr (car ordered)))
+                  ((null? lst) (scene-root-focus! sr (car ordered) #t))
                   ((eq? (car lst) cur)
-                   (scene-root-focus! sr (if (null? (cdr lst)) (car ordered) (cadr lst))))
+                   (scene-root-focus! sr (if (null? (cdr lst)) (car ordered) (cadr lst)) #t))
                   (else (loop (cdr lst))))))))))
 )

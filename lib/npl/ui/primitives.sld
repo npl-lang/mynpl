@@ -7,7 +7,8 @@
 ;   - focus-trap, roving-tabindex, portal
 (define-library (npl ui primitives)
   (export pressable draggable scroll-view virtual-list virtual-list-lazy
-          focus-trap roving-tabindex portal disclosure radio-group sheet-overlay)
+          focus-trap roving-tabindex portal disclosure radio-group sheet-overlay
+          anchored-overlay)
   (import (scheme base)
           (npl ui native)
           (npl ui signal)
@@ -17,31 +18,49 @@
   (begin
     ;; Headless pressable: calls (render-fn hovered-sig active-sig focused-sig)
     ;; and wires pointer/keyboard activation.
+    (define (compose-handler prev next)
+      (if prev
+          (lambda (ev)
+            (let ((r1 (prev ev))
+                  (r2 (next ev)))
+              (if (or (eq? r1 'stop) (eq? r2 'stop)) 'stop #f)))
+          next))
+
     (define (pressable on-press render-fn)
       (let* ((hovered (make-signal #f))
              (active (make-signal #f))
              (focused (make-signal #f))
              (node (mount-vnode (render-fn hovered active focused))))
         (node-prop-set! node 'focusable #t)
-        (node-prop-set! node 'on-hover-change (lambda (h) (signal-set! hovered h)))
         (node-prop-set! node 'cursor 'pointer)
-        (node-prop-set! node 'on-mouse-down (lambda (_) (signal-set! active #t) 'stop))
+        (node-prop-set! node 'on-hover-change
+          (compose-handler (node-prop-ref node 'on-hover-change #f)
+                           (lambda (h) (signal-set! hovered h))))
+        (node-prop-set! node 'on-mouse-down
+          (compose-handler (node-prop-ref node 'on-mouse-down #f)
+                           (lambda (_) (signal-set! active #t) 'stop)))
         (node-prop-set! node 'on-mouse-up
-          (lambda (_)
-            (signal-set! active #f)
-            'stop))
+          (compose-handler (node-prop-ref node 'on-mouse-up #f)
+                           (lambda (_) (signal-set! active #f) 'stop)))
         (node-prop-set! node 'on-click
-          (lambda (ev)
-            (if on-press (on-press ev))
-            'stop))
-        (node-prop-set! node 'on-focus (lambda (_) (signal-set! focused #t)))
-        (node-prop-set! node 'on-blur (lambda (_) (signal-set! focused #f)))
+          (compose-handler (node-prop-ref node 'on-click #f)
+                           (lambda (ev)
+                             (if on-press (on-press ev))
+                             'stop)))
+        ;; Keyboard-only :focus-visible ring (pointer clicks do not flash outlines).
+        (node-prop-set! node 'on-focus
+          (compose-handler (node-prop-ref node 'on-focus #f)
+                           (lambda (_) (signal-set! focused (node-focus-visible? node)))))
+        (node-prop-set! node 'on-blur
+          (compose-handler (node-prop-ref node 'on-blur #f)
+                           (lambda (_) (signal-set! focused #f))))
         (node-prop-set! node 'on-key-down
-          (lambda (ev)
-            (let ((kc (car ev)))
-              (if (or (= kc KEY-ENTER) (= kc KEY-SPACE))
-                  (begin (if on-press (on-press ev)) 'stop)
-                  #f))))
+          (compose-handler (node-prop-ref node 'on-key-down #f)
+                           (lambda (ev)
+                             (let ((kc (car ev)))
+                               (if (or (= kc KEY-ENTER) (= kc KEY-SPACE))
+                                   (begin (if on-press (on-press ev)) 'stop)
+                                   #f)))))
         node))
 
     ;; Clamped vertical scroll container
@@ -283,7 +302,10 @@
                                          (let ((h (vector-ref (signal-get window-size-signal) 1)))
                                            (if (> h 0.0) h 760.0)))
                                align center justify center bg ,scrim)
-                        ,(content-fn)))))
+                        (box (initial ((opacity 0.0) (scale 0.96) (translate-y 8.0))
+                              animate ((opacity 1.0) (scale 1.0) (translate-y 0.0))
+                              transition ((transform 'spring 420.0 32.0)))
+                          ,(content-fn))))))
               (node-prop-set! node 'focusable #t)
               (node-prop-set! node 'on-key-down
                 (lambda (ev)
@@ -294,4 +316,75 @@
                         'stop)
                       #f)))
               node)))))
+
+    ;; Floating anchored overlay rendered in a top-layer portal so dropdowns,
+    ;; comboboxes, popovers, and tooltips never shift sibling layout.
+    ;; opts: [placement ('bottom-start | 'top-start)] [gap (4.0)] [dismiss-on-backdrop? (#t)]
+    (define (anchored-overlay open-sig trigger-fn popup-fn . opts)
+      (let* ((placement (if (pair? opts) (car opts) 'bottom-start))
+             (gap (if (and (pair? opts) (pair? (cdr opts))) (inexact (cadr opts)) 4.0))
+             (dismiss-on-backdrop? (if (and (pair? opts) (pair? (cdr opts)) (pair? (cddr opts)))
+                                       (list-ref opts 2) #t))
+             (toggle! (lambda _ (signal-update! open-sig not)))
+             (close! (lambda _ (signal-set! open-sig #f)))
+             (trigger-node (mount-vnode (trigger-fn open-sig toggle!)))
+             (wrapper #f)
+             (popup-host
+              (mount-vnode
+                (ui-show open-sig
+                  (lambda ()
+                    (let-values (((tx ty) (node-absolute-xy trigger-node)))
+                      (let* ((th (node-rect-h trigger-node))
+                             (wx (if wrapper (node-rect-x wrapper) tx))
+                             (wy (if wrapper (node-rect-y wrapper) ty))
+                             (ws (untrack (lambda () (signal-get window-size-signal))))
+                             (win-w (let ((w (vector-ref ws 0))) (if (> w 0.0) w 1200.0)))
+                             (win-h (let ((h (vector-ref ws 1))) (if (> h 0.0) h 760.0)))
+                             (px (max 8.0 (min (- win-w 180.0) tx)))
+                             (py (if (eq? placement 'top-start)
+                                     (max 8.0 (- ty gap 28.0))
+                                     (let ((below (+ ty th gap)))
+                                       (if (> (+ below 120.0) win-h)
+                                           (max 8.0 (- ty gap 120.0))
+                                           below))))
+                             (dy0 (if (eq? placement 'top-start) 4.0 -4.0))
+                             (panel
+                              (mount-vnode
+                                `(box (position absolute
+                                       x ,(if dismiss-on-backdrop? px 0.0)
+                                       y ,(if dismiss-on-backdrop? py 0.0)
+                                       initial ((opacity 0.0) (translate-y ,dy0) (scale 0.98))
+                                       animate ((opacity 1.0) (translate-y 0.0) (scale 1.0))
+                                       transition ((transform 'spring 480.0 34.0)))
+                                   ,(popup-fn close!)))))
+                        (if dismiss-on-backdrop?
+                            (let* ((backdrop
+                                    (mount-vnode
+                                      `(box (width ,win-w height ,win-h)
+                                         ,panel)))
+                                   (pnode
+                                    (mount-vnode
+                                      `(portal (position absolute
+                                                x ,(- 0.0 wx) y ,(- 0.0 wy)
+                                                width ,win-w height ,win-h)
+                                         ,backdrop))))
+                              (node-prop-set! panel 'on-mouse-down
+                                (compose-handler (node-prop-ref panel 'on-mouse-down #f)
+                                                 (lambda (_) 'stop)))
+                              (node-prop-set! backdrop 'on-mouse-down
+                                (lambda (_) (close!) 'stop))
+                              (node-prop-set! backdrop 'focusable #t)
+                              (node-prop-set! backdrop 'on-key-down
+                                (lambda (ev)
+                                  (if (= (car ev) KEY-ESCAPE)
+                                      (begin (close!) 'stop)
+                                      #f)))
+                              pnode)
+                            (mount-vnode
+                              `(portal (position absolute
+                                        x ,(- px wx) y ,(- py wy))
+                                 ,panel))))))))))
+        (node-prop-set! popup-host 'position 'absolute)
+        (set! wrapper (mount-vnode `(box (direction column) ,trigger-node ,popup-host)))
+        wrapper))
 ))

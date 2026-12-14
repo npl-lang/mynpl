@@ -17,6 +17,11 @@
           ui-shader-compile ui-shader-reload! ui-shader-destroy!
           ui-scale-factor
           ui-image-create ui-image-destroy
+          ui-media-available?
+          ui-video-encoder-open ui-video-encoder-write-frame ui-video-encoder-close
+          ui-audio-open ui-audio-play ui-audio-pause ui-audio-seek
+          ui-audio-set-volume ui-audio-close ui-audio-status
+          ui-media-decode-image
           ui-scene-node-create ui-scene-node-set-layout
           ui-scene-node-set-meta ui-scene-node-set-transform ui-scene-node-set-style
           ui-scene-node-set-text ui-scene-node-set-custom-draw
@@ -208,6 +213,18 @@
        (define shader-destroy-raw #f)
        (define f32-bits-raw #f)
        (define bits-f32-raw #f)
+       (define media-avail-raw #f)
+       (define vid-open-raw #f)
+       (define vid-write-raw #f)
+       (define vid-close-raw #f)
+       (define aud-open-raw #f)
+       (define aud-play-raw #f)
+       (define aud-pause-raw #f)
+       (define aud-seek-raw #f)
+       (define aud-vol-raw #f)
+       (define aud-close-raw #f)
+       (define aud-status-raw #f)
+       (define img-decode-raw #f)
 
        (define (ui-native-available?)
          (if loaded?
@@ -275,6 +292,18 @@
                            (set! shader-destroy-raw (ffi-procedure "npl_ui_shader_destroy" 1))
                            (set! f32-bits-raw (ffi-procedure "npl_ui_f32_bits" 1))
                            (set! bits-f32-raw (ffi-procedure "npl_ui_bits_f32" 1))
+                           (set! media-avail-raw (ffi-procedure "npl_ui_media_available_ffi" 1))
+                           (set! vid-open-raw (ffi-procedure "npl_ui_video_encoder_open_ffi" 5))
+                           (set! vid-write-raw (ffi-procedure "npl_ui_video_encoder_write_frame_ffi" 3))
+                           (set! vid-close-raw (ffi-procedure "npl_ui_video_encoder_close_ffi" 1))
+                           (set! aud-open-raw (ffi-procedure "npl_ui_audio_open_ffi" 1))
+                           (set! aud-play-raw (ffi-procedure "npl_ui_audio_play_ffi" 1))
+                           (set! aud-pause-raw (ffi-procedure "npl_ui_audio_pause_ffi" 1))
+                           (set! aud-seek-raw (ffi-procedure "npl_ui_audio_seek_ffi" 2))
+                           (set! aud-vol-raw (ffi-procedure "npl_ui_audio_set_volume_ffi" 2))
+                           (set! aud-close-raw (ffi-procedure "npl_ui_audio_close_ffi" 1))
+                           (set! aud-status-raw (ffi-procedure "npl_ui_audio_status_ffi" 2))
+                           (set! img-decode-raw (ffi-procedure "npl_ui_media_decode_image_ffi" 3))
                            (set! loaded? (and win-create-raw headless-create-raw
                                               frame-submit-raw layout-raw
                                               win-appearance-raw win-cursor-raw win-title-raw
@@ -545,4 +574,56 @@
              (family (if (and (pair? opt-wrap-mode) (pair? (cdr opt-wrap-mode)))
                          (cadr opt-wrap-mode) 0)))
         (text-shape-raw utf8 font-size weight max-width
-                        (ui-scale-factor) wrap family out-glyphs-bv)))))
+                        (ui-scale-factor) wrap family out-glyphs-bv)))
+    ;; ---- FFmpeg Media Engine wrappers ----
+    (define (ui-media-available?)
+      (and (ui-native-available?) media-avail-raw (= (media-avail-raw 0) 1)))
+
+    (define (ui-video-encoder-open path width height fps . opt-bitrate)
+      (require-ui-native!)
+      (let ((br (if (pair? opt-bitrate) (car opt-bitrate) 2500000)))
+        (vid-open-raw path width height fps br)))
+
+    (define (ui-video-encoder-write-frame handle rgba-bv . opt-stride)
+      (require-ui-native!)
+      (let ((stride (if (pair? opt-stride) (car opt-stride) 0)))
+        (vid-write-raw handle rgba-bv stride)))
+
+    (define (ui-video-encoder-close handle)
+      (require-ui-native!)
+      (vid-close-raw handle))
+
+    (define (ui-audio-open url)
+      (require-ui-native!)
+      (aud-open-raw url))
+
+    (define (ui-audio-play handle)
+      (require-ui-native!)
+      (aud-play-raw handle))
+
+    (define (ui-audio-pause handle)
+      (require-ui-native!)
+      (aud-pause-raw handle))
+
+    (define (ui-audio-seek handle seconds)
+      (require-ui-native!)
+      (aud-seek-raw handle (inexact seconds)))
+
+    (define (ui-audio-set-volume handle vol)
+      (require-ui-native!)
+      (aud-vol-raw handle (inexact vol)))
+
+    (define (ui-audio-close handle)
+      (require-ui-native!)
+      (aud-close-raw handle))
+
+    (define (ui-audio-status handle out-bv)
+      (require-ui-native!)
+      (aud-status-raw handle out-bv))
+
+    (define (ui-media-decode-image data-bv . opt-dims)
+      (require-ui-native!)
+      (let ((w (if (pair? opt-dims) (car opt-dims) 0))
+            (h (if (and (pair? opt-dims) (pair? (cdr opt-dims))) (cadr opt-dims) 0)))
+        (img-decode-raw data-bv w h)))
+))

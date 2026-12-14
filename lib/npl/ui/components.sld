@@ -160,8 +160,11 @@
                    (anc (untrack (lambda () (text-buffer-anchor text-buf))))
                    (focused? (untrack (lambda () (signal-get focused))))
                    (fs (untrack (lambda () (theme-token 'font-md 14.0))))
-                   (lh (* fs 1.35))
-                   (pad-l (if show-gutter? 40.0 (if borderless? 6.0 12.0)))
+                   (lh (ceiling (* fs 1.38)))
+                   (fam (if show-gutter? 1 0))
+                   (pad-t (if borderless? (if multiline? 6.0 4.0) 8.0))
+                   (pad-l (+ (if borderless? (if multiline? 10.0 6.0) 12.0)
+                             (if show-gutter? 28.0 0.0)))
                    (sel-col (untrack (lambda () (theme-token 'selection #x3B82F666))))
                    (caret-col (untrack (lambda () (theme-token 'accent #x3B82F6FF))))
                    (text-col (untrack (lambda () (theme-token 'text))))
@@ -175,7 +178,7 @@
                           (let* ((num (number->string (+ i 1)))
                                  (gx (max 6.0 (- pad-l 10.0
                                                  (* 6.6 (string-length num))))))
-                            (draw-text! dl num (+ x gx) (+ y 8.0 (* i lh))
+                            (draw-text! dl num (+ x gx) (+ y pad-t (* i lh))
                                         11.0 400
                                         (if (and focused? (= i ln)) text-col muted-col)
                                         (- pad-l 8.0) 0 1)
@@ -184,7 +187,7 @@
                     (begin
                       ;; Current-line wash.
                       (if multiline?
-                          (draw-quad! dl (+ x pad-l) (+ y 8.0 (* ln lh))
+                          (draw-quad! dl (+ x pad-l) (+ y pad-t (* ln lh))
                                       (max 4.0 (- w pad-l 12.0)) lh
                                       #xFFFFFF0A 2.0))
                       ;; Multi-line selection is painted per line so wrapped
@@ -201,16 +204,16 @@
                                          (a (max ls sel-start))
                                          (b (min le sel-end)))
                                     (if (< a b)
-                                        (let* ((x1 (+ x pad-l (text-x-for-col line (- a ls) fs 400)))
-                                               (x2 (+ x pad-l (text-x-for-col line (- b ls) fs 400))))
-                                          (draw-quad! dl x1 (+ y 8.0 (* i lh))
+                                        (let* ((x1 (+ x pad-l (text-x-for-col line (- a ls) fs 400 fam)))
+                                               (x2 (+ x pad-l (text-x-for-col line (- b ls) fs 400 fam))))
+                                          (draw-quad! dl x1 (+ y pad-t (* i lh))
                                                       (max 2.0 (- x2 x1)) lh sel-col 2.0)))
                                     (loop (+ i 1)))))))
                       (let* ((line-text (if (< ln (length lines))
                                             (list-ref lines ln)
                                             ""))
-                             (cx (+ x pad-l (text-x-for-col line-text col fs 400)))
-                             (cy (+ y 8.0 (* ln lh))))
+                             (cx (+ x pad-l (text-x-for-col line-text col fs 400 fam)))
+                             (cy (+ y pad-t (* ln lh))))
                         (draw-quad! dl cx cy 2.0 lh caret-col 1.0)
                         (let ((wh (ui-current-window-handle)))
                           (if (and wh (> wh 0) (ui-native-available?))
@@ -235,15 +238,19 @@
             (let* ((mx (cadr ev))
                    (my (list-ref ev 2))
                    (fs (untrack (lambda () (theme-token 'font-md 14.0))))
-                   (lh (* fs 1.35)))
+                   (lh (ceiling (* fs 1.38)))
+                   (fam (if show-gutter? 1 0))
+                   (pad-t (if borderless? (if multiline? 6.0 4.0) 8.0))
+                   (pad-l (+ (if borderless? (if multiline? 10.0 6.0) 12.0)
+                             (if show-gutter? 28.0 0.0))))
               (let-values (((ax ay) (node-absolute-xy node)))
-                (let* ((local-y (- my ay 8.0))
+                (let* ((local-y (- my ay pad-t))
                        (lines (text-buffer-lines text-buf))
                        (line (max 0 (min (exact (floor (/ local-y lh)))
                                          (- (length lines) 1))))
                        (line-text (list-ref lines line))
-                       (local-x (- mx ax 12.0))
-                       (col (text-col-for-x line-text fs 400 local-x)))
+                       (local-x (- mx ax pad-l))
+                       (col (text-col-for-x line-text fs 400 local-x fam)))
                   (text-buffer-move!
                     text-buf
                     (+ (text-buffer-line-start text-buf line) col) #f)))
@@ -389,27 +396,27 @@
 
     (define (ui-select options selected-sig)
       (let ((open-sig (make-signal #f)))
-        `(box (direction column gap 4)
-           (box (direction row align center gap 4)
-             ,(ui-button (lambda () (signal-get selected-sig))
-                         (lambda (_) (signal-update! open-sig not))
-                         'secondary)
-             ,(ui-icon 3 14 (lambda () (theme-token 'text-muted))))
-           ,(ui-show open-sig
-              (lambda ()
-                `(box (direction column gap 2 padding 4 radius 6.0
-                       bg ,(lambda () (theme-token 'surface))
-                       border-width 1.0
-                       border-color ,(lambda () (theme-token 'border))
-                       shadow-color #x00000055 shadow-blur 10.0)
-                   ,@(map (lambda (opt)
-                            (ui-button opt
-                                       (lambda (_)
-                                         (signal-set! selected-sig opt)
-                                         (signal-set! open-sig #f))
-                                       (if (string=? opt (untrack (lambda () (signal-get selected-sig))))
-                                           'primary 'ghost)))
-                          options)))))))
+        (anchored-overlay open-sig
+          (lambda (_open toggle!)
+            `(box (direction row align center gap 4)
+               ,(ui-button (lambda () (signal-get selected-sig))
+                           (lambda (_) (toggle!))
+                           'secondary)
+               ,(ui-icon 3 14 (lambda () (theme-token 'text-muted)))))
+          (lambda (close!)
+            `(box (direction column gap 2 padding 4 radius 6.0
+                   bg ,(lambda () (theme-token 'surface))
+                   border-width 1.0
+                   border-color ,(lambda () (theme-token 'border))
+                   shadow-color #x00000055 shadow-blur 10.0)
+               ,@(map (lambda (opt)
+                        (ui-button opt
+                                   (lambda (_)
+                                     (signal-set! selected-sig opt)
+                                     (close!))
+                                   (if (string=? opt (untrack (lambda () (signal-get selected-sig))))
+                                       'primary 'ghost)))
+                      options))))))
 
     ;; tabs: list of (label . content-thunk).  Optional style:
     ;;   'underline (default) — ghost labels with an accent underline
