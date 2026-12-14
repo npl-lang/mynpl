@@ -39,7 +39,7 @@
     (components-playground "examples/ui/components_playground.scm")
     (theme-lab "examples/ui/theme_lab.scm")
     (tw-gallery "examples/ui/tw_gallery.scm")
-    (vector-playground "examples/ui/vector-playground.scm")
+    (vector-playground "examples/ui/vector_playground.scm")
     (bench-10k-quads "examples/ui/bench_10k_quads.scm"))
   (tests
     "tests/unit/ui_corner_style_test.scm"
