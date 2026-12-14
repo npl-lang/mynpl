@@ -10,7 +10,12 @@
           hig-window-chrome hig-sidebar hig-glass-toolbar
           hig-button hig-segmented-control hig-toggle
           hig-inset-group hig-list-row hig-stepper
-          hig-search-field hig-card hig-badge hig-slider hig-disclosure-group hig-sheet)
+          hig-search-field hig-card hig-badge hig-slider hig-disclosure-group hig-sheet
+          hig-type hig-alert hig-action-sheet hig-popover hig-context-menu
+          hig-tab-bar hig-page-control hig-progress-linear hig-progress-ring
+          hig-gauge hig-color-well hig-date-picker hig-picker
+          hig-checkbox hig-radio-group hig-text-field hig-text-view
+          hig-token-field hig-outline-view hig-path-control hig-box)
   (import (scheme base)
           (scheme inexact)
           (npl ui native)
@@ -23,7 +28,8 @@
           (npl ui canvas)
           (npl ui text-edit)
           (npl ui primitives)
-          (npl ui components))
+          (npl ui components)
+          (npl ui ds apple-hig-ext))
   (begin
     ;; ---- Apple HIG Semantic System Colors (Dark & Light) -------------
     (define apple-dark-theme

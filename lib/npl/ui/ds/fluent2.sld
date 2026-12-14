@@ -9,7 +9,13 @@
           fluent-button fluent-card fluent-acrylic-card
           fluent-input fluent-switch fluent-checkbox
           fluent-badge fluent-pivot-tabs fluent-command-bar
-          fluent-info-bar fluent-progress-bar fluent-persona fluent-slider fluent-dropdown fluent-dialog)
+          fluent-info-bar fluent-progress-bar fluent-persona fluent-slider fluent-dropdown fluent-dialog
+          fluent-text fluent-accordion fluent-avatar fluent-avatar-group
+          fluent-breadcrumb fluent-combobox fluent-data-grid fluent-divider
+          fluent-drawer fluent-field fluent-link fluent-menu fluent-popover
+          fluent-radio-group fluent-rating fluent-searchbox fluent-skeleton
+          fluent-spin-button fluent-spinner fluent-tag fluent-tag-group
+          fluent-textarea fluent-toast fluent-tooltip fluent-tree)
   (import (scheme base)
           (scheme inexact)
           (npl ui native)
@@ -22,7 +28,8 @@
           (npl ui draw)
           (npl ui text-edit)
           (npl ui primitives)
-          (npl ui components))
+          (npl ui components)
+          (npl ui ds fluent2-ext))
   (begin
     ;; ---- Fluent 2 Official Token Ramps (Microsoft Brand Blue) --------
     (define fluent-dark-theme

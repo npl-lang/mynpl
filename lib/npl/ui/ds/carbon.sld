@@ -6,10 +6,18 @@
 ; enterprise components (UI Shell, Tile, Tag, Toggle, Accordion, Notification,
 ; Structured Data Table, Tabs, Breadcrumb).
 (define-library (npl ui ds carbon)
-  (export carbon-g100-theme carbon-g10-theme carbon-white-theme
+  (export carbon-g100-theme carbon-g90-theme carbon-g10-theme carbon-white-theme
           carbon-ui-shell carbon-button carbon-tile carbon-tag
           carbon-toggle carbon-text-input carbon-tabs carbon-accordion
-          carbon-inline-notification carbon-data-table carbon-breadcrumb carbon-progress-indicator carbon-pagination carbon-modal)
+          carbon-inline-notification carbon-data-table carbon-breadcrumb carbon-progress-indicator carbon-pagination carbon-modal
+          carbon-type carbon-checkbox carbon-radio-group carbon-code-snippet
+          carbon-content-switcher carbon-dropdown carbon-multi-select
+          carbon-date-picker carbon-file-uploader carbon-inline-loading
+          carbon-loading carbon-link carbon-list carbon-number-input
+          carbon-overflow-menu carbon-popover carbon-tooltip
+          carbon-progress-bar carbon-search carbon-skeleton carbon-slider
+          carbon-structured-list carbon-text-area carbon-tree-view
+          carbon-data-table-advanced)
   (import (scheme base)
           (scheme inexact)
           (npl ui native)
@@ -21,7 +29,8 @@
           (npl ui draw)
           (npl ui text-edit)
           (npl ui primitives)
-          (npl ui components))
+          (npl ui components)
+          (npl ui ds carbon-ext))
   (begin
     ;; ---- IBM Carbon v11 Official Themes (g100, g10, white) -----------
     (define carbon-g100-theme
@@ -68,6 +77,18 @@
         (font-sm . 12.0)
         (font-md . 14.0)
         (font-lg . 18.0)))
+
+
+    (define carbon-g90-theme
+      (extend-theme carbon-g100-theme
+        'bg #x262626FF
+        'surface #x393939FF
+        'surface-alt #x525252FF
+        'layer-03 #x6F6F6FFF
+        'surface-hover #x4C4C4CFF
+        'surface-active #x6F6F6FFF
+        'border #x525252FF
+        'border-strong #x8D8D8DFF))
 
     (define carbon-g10-theme
       '((name . light)

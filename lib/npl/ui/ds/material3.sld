@@ -8,7 +8,13 @@
   (export m3-dark-theme m3-light-theme make-m3-theme
           m3-button m3-fab m3-card m3-chip m3-chip-group
           m3-switch m3-segmented-button m3-text-field
-          m3-nav-rail m3-top-app-bar m3-progress-linear m3-snackbar m3-slider m3-tabs m3-dialog)
+          m3-nav-rail m3-top-app-bar m3-progress-linear m3-snackbar m3-slider m3-tabs m3-dialog
+          m3-type m3-icon-button m3-split-button m3-badge
+          m3-checkbox m3-radio-group m3-divider
+          m3-list m3-list-item m3-menu m3-nav-bar m3-nav-drawer
+          m3-bottom-app-bar m3-bottom-sheet m3-side-sheet
+          m3-progress-circular m3-search-bar m3-tooltip
+          m3-date-picker m3-time-picker m3-carousel)
   (import (scheme base)
           (scheme inexact)
           (npl ui native)
@@ -21,7 +27,8 @@
           (npl ui draw)
           (npl ui text-edit)
           (npl ui primitives)
-          (npl ui components))
+          (npl ui components)
+          (npl ui ds material3-ext))
   (begin
     ;; ---- Material 3 Official Tonal Color Roles (Seed #6750A4) --------
     (define m3-dark-theme
@@ -54,6 +61,8 @@
         (on-tertiary-container . #xFFD8E4FF)
         (text . #xE6E0E9FF)
         (text-muted . #xCAC4D0FF)
+        (inverse-surface . #xE6E0E9FF)
+        (on-inverse-surface . #x322F35FF)
         (danger . #xF2B8B5FF)
         (on-danger . #x601410FF)
         (success . #xA6E3A1FF)
@@ -102,6 +111,8 @@
         (on-tertiary-container . #x31111DFF)
         (text . #x1D1B20FF)
         (text-muted . #x49454FFF)
+        (inverse-surface . #x322F35FF)
+        (on-inverse-surface . #xF5EFF7FF)
         (danger . #xB3261EFF)
         (on-danger . #xFFFFFFFF)
         (success . #x1E8E3EFF)
