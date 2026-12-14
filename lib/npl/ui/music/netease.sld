@@ -45,6 +45,7 @@
         ("Referer" . "https://music.163.com/")
         ("Origin" . "https://music.163.com")
         ("Accept" . "application/json, text/plain, */*")
+        ("X-Real-IP" . "118.88.80.80")
         ("Cookie" . "os=pc; appver=2.9.7; NMTID=00O_npl_zune_player")))
 
     (define (jref obj key default)
@@ -141,25 +142,31 @@
                    (tracks (vec->list-safe (jref pl 'tracks #()))))
               (map parse-song-obj (take-n tracks limit))))))
 
-    ;; Resolve direct MP3/stream URL for a track ID
+    (define (extract-url-from-json json)
+      (if (not json)
+          #f
+          (let ((data (vec->list-safe (jref json 'data #()))))
+            (if (pair? data)
+                (let ((u (jref (car data) 'url #f)))
+                  (if (and (string? u) (> (string-length u) 8)) u #f))
+                #f))))
+
+    ;; Resolve direct MP3/stream URL for a track ID.
+    ;; Tries v1 standard endpoint, then legacy br=128000 endpoint (which often
+    ;; returns free/30s trial streams). Returns #f when VIP/copyright restricted
+    ;; instead of falling back to /song/media/outer/url (which redirects to 404 HTML).
     (define (ncm-song-url track-id)
       (let* ((id-str (number->string track-id))
-             (api-url (string-append
-                        "https://music.163.com/api/song/enhance/player/url/v1?ids=["
-                        id-str "]&level=standard&encodeType=mp3"))
-             (fallback (string-append
-                         "https://music.163.com/song/media/outer/url?id="
-                         id-str ".mp3"))
-             (json (http-get-json api-url)))
-        (if (not json)
-            fallback
-            (let ((data (vec->list-safe (jref json 'data #()))))
-              (if (pair? data)
-                  (let ((u (jref (car data) 'url #f)))
-                    (if (and (string? u) (> (string-length u) 8))
-                        u
-                        fallback))
-                  fallback)))))
+             (url-v1 (string-append
+                       "https://music.163.com/api/song/enhance/player/url/v1?ids=["
+                       id-str "]&level=standard&encodeType=mp3"))
+             (url-legacy (string-append
+                           "https://music.163.com/api/song/enhance/player/url?ids=["
+                           id-str "]&br=128000"))
+             (u1 (extract-url-from-json (http-get-json url-v1))))
+        (if u1
+            u1
+            (extract-url-from-json (http-get-json url-legacy)))))
 
     ;; Parse LRC formatted lyrics ("[mm:ss.xx]text") into sorted list of (seconds . text)
     (define (parse-digits s start end)

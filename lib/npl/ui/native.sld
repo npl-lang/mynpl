@@ -157,6 +157,7 @@
 
   (begin
        (define loaded? #f)
+       (define last-native-error #f)
        (define win-create-raw #f)
        (define headless-create-raw #f)
        (define headless-set-scale-raw #f)
@@ -231,10 +232,14 @@
              #t
              (let ((path (native-library-path "npl_ui")))
                (if (not path)
-                   #f
+                   (begin
+                     (set! last-native-error "libnpl_ui not found in library search path")
+                     #f)
                    (let ((loaded (ffi-load-library path)))
                      (if (string? loaded)
-                         #f
+                         (begin
+                           (set! last-native-error loaded)
+                           #f)
                          (begin
                            (set! win-create-raw (ffi-procedure "npl_ui_window_create" 3))
                            (set! headless-create-raw (ffi-procedure "npl_ui_headless_create" 2))
@@ -327,7 +332,9 @@
   (begin
     (define (require-ui-native!)
       (if (not (ui-native-available?))
-          (error "npl-ui native library (libnpl_ui) not built or not found")))
+          (error (if (string? last-native-error)
+                     (string-append "npl-ui native library load failed: " last-native-error)
+                     "npl-ui native library (libnpl_ui) not built or not found"))))
 
     ;; The C branch avoids the log/expt IEEE-754 derivation used for the pure
     ;; fallback.  Keep the wrappers here so they see the cond-expand bindings.

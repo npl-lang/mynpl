@@ -345,6 +345,137 @@ static void update_spectrum_from_pcm(NplUiAudioPlayer *p, const int16_t *pcm,
     player_unlock(p);
 }
 
+#if defined(__APPLE__)
+#define UI_AQ_NUM_BUFFERS 4
+#define UI_AQ_BUF_BYTES   16384
+
+typedef struct {
+    AudioQueueRef queue;
+    AudioQueueBufferRef bufs[UI_AQ_NUM_BUFFERS];
+    int free_stack[UI_AQ_NUM_BUFFERS];
+    int free_count;
+    pthread_mutex_t mtx;
+    pthread_cond_t cv;
+    int started;
+} MacAudioQueueSink;
+
+static void mac_aq_callback(void *user_data, AudioQueueRef aq, AudioQueueBufferRef buf)
+{
+    MacAudioQueueSink *sink = (MacAudioQueueSink *)user_data;
+    int i;
+    (void)aq;
+    pthread_mutex_lock(&sink->mtx);
+    for (i = 0; i < UI_AQ_NUM_BUFFERS; i++) {
+        if (sink->bufs[i] == buf && sink->free_count < UI_AQ_NUM_BUFFERS) {
+            sink->free_stack[sink->free_count++] = i;
+            break;
+        }
+    }
+    pthread_cond_signal(&sink->cv);
+    pthread_mutex_unlock(&sink->mtx);
+}
+
+static int mac_aq_open(MacAudioQueueSink *sink, int sample_rate)
+{
+    AudioStreamBasicDescription desc;
+    int i;
+    memset(sink, 0, sizeof(*sink));
+    pthread_mutex_init(&sink->mtx, NULL);
+    pthread_cond_init(&sink->cv, NULL);
+
+    memset(&desc, 0, sizeof(desc));
+    desc.mSampleRate = (Float64)sample_rate;
+    desc.mFormatID = kAudioFormatLinearPCM;
+    desc.mFormatFlags = kLinearPCMFormatFlagIsSignedInteger | kLinearPCMFormatFlagIsPacked;
+    desc.mBitsPerChannel = 16;
+    desc.mChannelsPerFrame = 2;
+    desc.mBytesPerFrame = 4;
+    desc.mFramesPerPacket = 1;
+    desc.mBytesPerPacket = 4;
+
+    if (AudioQueueNewOutput(&desc, mac_aq_callback, sink, NULL, NULL, 0, &sink->queue) != noErr) {
+        pthread_cond_destroy(&sink->cv);
+        pthread_mutex_destroy(&sink->mtx);
+        return -1;
+    }
+    for (i = 0; i < UI_AQ_NUM_BUFFERS; i++) {
+        if (AudioQueueAllocateBuffer(sink->queue, UI_AQ_BUF_BYTES, &sink->bufs[i]) != noErr) {
+            AudioQueueDispose(sink->queue, 1);
+            sink->queue = NULL;
+            pthread_cond_destroy(&sink->cv);
+            pthread_mutex_destroy(&sink->mtx);
+            return -1;
+        }
+        sink->free_stack[i] = i;
+    }
+    sink->free_count = UI_AQ_NUM_BUFFERS;
+    if (AudioQueueStart(sink->queue, NULL) != noErr) {
+        AudioQueueDispose(sink->queue, 1);
+        sink->queue = NULL;
+        pthread_cond_destroy(&sink->cv);
+        pthread_mutex_destroy(&sink->mtx);
+        return -1;
+    }
+    sink->started = 1;
+    return 0;
+}
+
+static void mac_aq_write(MacAudioQueueSink *sink, const int16_t *pcm,
+                         int frames, volatile int *stop_req)
+{
+    const uint8_t *src = (const uint8_t *)pcm;
+    size_t remaining = (size_t)frames * 4u;
+    if (!sink->queue) return;
+    while (remaining > 0 && !(*stop_req)) {
+        int idx = -1;
+        pthread_mutex_lock(&sink->mtx);
+        while (sink->free_count == 0 && !(*stop_req)) {
+            struct timespec ts;
+            clock_gettime(CLOCK_REALTIME, &ts);
+            ts.tv_nsec += 20000000L;
+            if (ts.tv_nsec >= 1000000000L) {
+                ts.tv_sec += 1;
+                ts.tv_nsec -= 1000000000L;
+            }
+            pthread_cond_timedwait(&sink->cv, &sink->mtx, &ts);
+        }
+        if (*stop_req) {
+            pthread_mutex_unlock(&sink->mtx);
+            break;
+        }
+        idx = sink->free_stack[--sink->free_count];
+        pthread_mutex_unlock(&sink->mtx);
+
+        size_t chunk = remaining > UI_AQ_BUF_BYTES ? UI_AQ_BUF_BYTES : remaining;
+        memcpy(sink->bufs[idx]->mAudioData, src, chunk);
+        sink->bufs[idx]->mAudioDataByteSize = (UInt32)chunk;
+        AudioQueueEnqueueBuffer(sink->queue, sink->bufs[idx], 0, NULL);
+        src += chunk;
+        remaining -= chunk;
+    }
+}
+
+static void mac_aq_close(MacAudioQueueSink *sink)
+{
+    if (sink->queue) {
+        AudioQueueStop(sink->queue, 1);
+        AudioQueueDispose(sink->queue, 1);
+        sink->queue = NULL;
+    }
+    if (sink->started) {
+        pthread_cond_destroy(&sink->cv);
+        pthread_mutex_destroy(&sink->mtx);
+        sink->started = 0;
+    }
+}
+#endif
+
+static int audio_interrupt_cb(void *opaque)
+{
+    NplUiAudioPlayer *p = (NplUiAudioPlayer *)opaque;
+    return p && p->stop_req ? 1 : 0;
+}
+
 #if defined(_WIN32)
 static DWORD WINAPI audio_player_thread(LPVOID arg)
 #else
@@ -363,27 +494,41 @@ static void *audio_player_thread(void *arg)
     int out_rate = 44100;
     int16_t *pcm_buf = NULL;
     int pcm_cap = 0;
-#if defined(NPL_UI_HAS_ALSA) && !defined(__APPLE__) && !defined(_WIN32)
+#if defined(__APPLE__)
+    MacAudioQueueSink mac_aq;
+    int mac_aq_ok = 0;
+    memset(&mac_aq, 0, sizeof(mac_aq));
+#elif defined(NPL_UI_HAS_ALSA) && !defined(_WIN32)
     snd_pcm_t *alsa_pcm = NULL;
 #endif
 
     av_dict_set(&opts, "user_agent",
                 "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36", 0);
     av_dict_set(&opts, "headers",
-                "Referer: https://music.163.com/\r\n", 0);
-    av_dict_set(&opts, "reconnect", "1", 0);
-    av_dict_set(&opts, "reconnect_streamed", "1", 0);
-    av_dict_set(&opts, "reconnect_delay_max", "5", 0);
+                "Referer: https://music.163.com/\r\nX-Real-IP: 118.88.80.80\r\n", 0);
+    av_dict_set(&opts, "rw_timeout", "10000000", 0);
+
+    fmt = avformat_alloc_context();
+    if (!fmt) {
+        av_dict_free(&opts);
+        p->ended = 1;
+        p->playing = 0;
+        goto cleanup;
+    }
+    fmt->interrupt_callback.callback = audio_interrupt_cb;
+    fmt->interrupt_callback.opaque = p;
 
     if (avformat_open_input(&fmt, p->url, NULL, &opts) < 0) {
         av_dict_free(&opts);
+        fmt = NULL;
         p->ended = 1;
         p->playing = 0;
         goto cleanup;
     }
     av_dict_free(&opts);
 
-    if (avformat_find_stream_info(fmt, NULL) < 0) {
+    /* Reject HTML error pages misdetected as mp3 (probe_score <= 1). */
+    if (fmt->probe_score <= 1 || avformat_find_stream_info(fmt, NULL) < 0) {
         p->ended = 1;
         p->playing = 0;
         goto cleanup;
@@ -444,7 +589,9 @@ static void *audio_player_thread(void *arg)
     }
 #endif
 
-#if defined(NPL_UI_HAS_ALSA) && !defined(__APPLE__) && !defined(_WIN32)
+#if defined(__APPLE__)
+    mac_aq_ok = (mac_aq_open(&mac_aq, out_rate) == 0);
+#elif defined(NPL_UI_HAS_ALSA) && !defined(_WIN32)
     if (snd_pcm_open(&alsa_pcm, "default", SND_PCM_STREAM_PLAYBACK, 0) == 0) {
         if (snd_pcm_set_params(alsa_pcm, SND_PCM_FORMAT_S16_LE,
                                SND_PCM_ACCESS_RW_INTERLEAVED,
@@ -472,7 +619,17 @@ static void *audio_player_thread(void *arg)
             p->ended = 0;
         }
         if (!p->playing) {
-            player_sleep_ms(15);
+#if defined(__APPLE__)
+            if (mac_aq_ok && mac_aq.queue) AudioQueuePause(mac_aq.queue);
+#endif
+            while (!p->stop_req && !p->playing && !p->seek_pending) {
+                player_sleep_ms(15);
+            }
+#if defined(__APPLE__)
+            if (mac_aq_ok && mac_aq.queue && p->playing && !p->stop_req) {
+                AudioQueueStart(mac_aq.queue, NULL);
+            }
+#endif
             continue;
         }
         int r = av_read_frame(fmt, pkt);
@@ -523,7 +680,14 @@ static void *audio_player_thread(void *arg)
                     } else {
                         p->position_sec += (double)converted / (double)out_rate;
                     }
-#if defined(NPL_UI_HAS_ALSA) && !defined(__APPLE__) && !defined(_WIN32)
+#if defined(__APPLE__)
+                    if (mac_aq_ok) {
+                        mac_aq_write(&mac_aq, pcm_buf, converted, &p->stop_req);
+                    } else {
+                        int ms = (int)((double)converted * 1000.0 / (double)out_rate);
+                        if (ms > 0) player_sleep_ms(ms);
+                    }
+#elif defined(NPL_UI_HAS_ALSA) && !defined(_WIN32)
                     if (alsa_pcm) {
                         snd_pcm_sframes_t written = snd_pcm_writei(
                             alsa_pcm, pcm_buf, (snd_pcm_uframes_t)converted);
@@ -547,7 +711,9 @@ static void *audio_player_thread(void *arg)
     }
 
 cleanup:
-#if defined(NPL_UI_HAS_ALSA) && !defined(__APPLE__) && !defined(_WIN32)
+#if defined(__APPLE__)
+    if (mac_aq_ok) mac_aq_close(&mac_aq);
+#elif defined(NPL_UI_HAS_ALSA) && !defined(_WIN32)
     if (alsa_pcm) snd_pcm_close(alsa_pcm);
 #endif
     free(pcm_buf);
