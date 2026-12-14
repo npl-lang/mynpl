@@ -378,7 +378,7 @@ int npl_ui_layout_solve(const uint8_t *in_nodes, size_t in_len,
  * Nodes are keyed by the Scheme scene-node id; the pool never stores NPL
  * heap pointers. */
 typedef struct {
-    float radius;
+    float radius;               /* top-left radius (r0) */
     float border_w;
     float shadow_blur;
     uint32_t bg, bg2, border, shadow;
@@ -394,6 +394,9 @@ typedef struct {
     uint32_t glass_rim;
     int32_t glass;
     int32_t corner_style;       /* -1 = use the scene default, 0/1 explicit */
+    float r1, r2, r3;           /* top-right, bottom-right, bottom-left; <0 => use radius */
+    float shadow_ox;            /* shadow horizontal offset */
+    float shadow_oy;            /* shadow vertical offset */
 } NplUiNodeStyle;
 
 typedef struct {
@@ -434,6 +437,15 @@ typedef struct {
         float freq;
         float phase;
     } osc[4];
+    /* Four cubic-bezier timed tween channels (M3/Fluent/Carbon easing curves). */
+    struct {
+        int active;
+        float start;
+        float target;
+        float elapsed;
+        float duration;
+        float x1, y1, x2, y2;
+    } tween[4];
 } NplUiSceneNode;
 
 int npl_ui_scene_node_create(int32_t id, int32_t kind);
@@ -469,6 +481,9 @@ int npl_ui_scene_oscillate_stop(int32_t id, int32_t channel);
 int npl_ui_scene_animate_spring_vel(int32_t id, int32_t channel, float pos,
                                     float vel, float target, float stiffness,
                                     float damping);
+int npl_ui_scene_animate_tween(int32_t id, int32_t channel, float target,
+                               float duration, float x1, float y1,
+                               float x2, float y2);
 void npl_ui_scene_set_corner_style(int32_t corner);
 int npl_ui_scene_tick(float dt);
 int npl_ui_scene_active_anims(void);

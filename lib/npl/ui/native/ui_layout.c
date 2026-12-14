@@ -18,6 +18,7 @@
 #define LAYOUT_IS_GRID(f)     (((f) & (1u << 10)) != 0)
 #define LAYOUT_IS_ABS(f)      (((f) & (1u << 11)) != 0)
 #define LAYOUT_IS_HIDDEN(f)   (((f) & (1u << 12)) != 0)
+#define LAYOUT_FLEX_WRAP(f)   (((f) & (1u << 13)) != 0)
 
 static float clamp_dim(float v, float mn, float mx)
 {
@@ -33,6 +34,7 @@ typedef struct {
     int *next_sibling;
     float *intr_w;
     float *intr_h;
+    uint8_t *has_wrap;
     NplUiLayoutRect *rects;
 } LayoutCtx;
 
@@ -80,11 +82,51 @@ static void compute_intrinsic(LayoutCtx *lc, int idx)
 
     if (is_grid) {
         int cols = n->grid_cols > 0 ? n->grid_cols : 1;
-        int rows = (flow_count + cols - 1) / cols;
-        float gw = max_cross * (float)cols + (cols > 1 ? n->gap * (float)(cols - 1) : 0.0f);
-        float gh = rows > 0 ? (sum_main / (float)cols) + (rows > 1 ? n->gap * (float)(rows - 1) : 0.0f) : 0.0f;
-        w = n->width >= 0.0f ? n->width : (fmaxf(gw, n->content_w) + n->pad_l + n->pad_r);
-        h = n->height >= 0.0f ? n->height : (fmaxf(gh, n->content_h) + n->pad_t + n->pad_b);
+        int col_i = 0;
+        float row_h = 0.0f;
+        float total_h = 0.0f;
+        float max_row_w = 0.0f;
+        float cur_row_w = 0.0f;
+        int row_count = 0;
+        for (child = lc->first_child[idx]; child >= 0; child = lc->next_sibling[child]) {
+            const NplUiLayoutNode *cn = &lc->nodes[child];
+            int span;
+            float cw, ch;
+            if (LAYOUT_IS_ABS(cn->flags) || LAYOUT_IS_HIDDEN(cn->flags)) continue;
+            span = (!LAYOUT_IS_GRID(cn->flags) && cn->grid_cols > 0) ? cn->grid_cols : 1;
+            if (span > cols) span = cols;
+            cw = lc->intr_w[child] + cn->mar_l + cn->mar_r;
+            ch = lc->intr_h[child] + cn->mar_t + cn->mar_b;
+            if (col_i > 0 && col_i + span > cols) {
+                total_h += row_h + n->gap;
+                if (cur_row_w > max_row_w) max_row_w = cur_row_w;
+                col_i = 0;
+                row_h = 0.0f;
+                cur_row_w = 0.0f;
+                row_count++;
+            }
+            if (col_i > 0) cur_row_w += n->gap;
+            cur_row_w += cw;
+            if (ch > row_h) row_h = ch;
+            col_i += span;
+            if (col_i >= cols) {
+                total_h += row_h;
+                if (cur_row_w > max_row_w) max_row_w = cur_row_w;
+                col_i = 0;
+                row_h = 0.0f;
+                cur_row_w = 0.0f;
+                row_count++;
+                if (lc->next_sibling[child] >= 0) total_h += n->gap;
+            }
+        }
+        if (col_i > 0) {
+            total_h += row_h;
+            if (cur_row_w > max_row_w) max_row_w = cur_row_w;
+            row_count++;
+        }
+        (void)row_count;
+        w = n->width >= 0.0f ? n->width : (fmaxf(max_row_w, n->content_w) + n->pad_l + n->pad_r);
+        h = n->height >= 0.0f ? n->height : (fmaxf(total_h, n->content_h) + n->pad_t + n->pad_b);
     } else if (is_col) {
         float cw = fmaxf(max_cross, n->content_w) + n->pad_l + n->pad_r;
         float ch = fmaxf(sum_main, n->content_h) + n->pad_t + n->pad_b;
@@ -99,6 +141,77 @@ static void compute_intrinsic(LayoutCtx *lc, int idx)
 
     lc->intr_w[idx] = clamp_dim(w, n->min_w, n->max_w);
     lc->intr_h[idx] = clamp_dim(h, n->min_h, n->max_h);
+    {
+        uint8_t hw = (!is_col && LAYOUT_FLEX_WRAP(n->flags)) ? 1 : 0;
+        if (!hw && is_col && !is_grid) {
+            for (child = lc->first_child[idx]; child >= 0; child = lc->next_sibling[child]) {
+                if (lc->has_wrap[child]) { hw = 1; break; }
+            }
+        }
+        lc->has_wrap[idx] = hw;
+    }
+}
+
+static float measure_height_for_width(const LayoutCtx *lc, int idx, float avail_w)
+{
+    const NplUiLayoutNode *n = &lc->nodes[idx];
+    int is_col = LAYOUT_DIR_COL(n->flags);
+    int is_grid = LAYOUT_IS_GRID(n->flags);
+    int child;
+    float w, inner_w;
+
+    if (!lc->has_wrap[idx] || n->height >= 0.0f) {
+        return lc->intr_h[idx];
+    }
+    w = n->width >= 0.0f ? clamp_dim(n->width, n->min_w, n->max_w)
+                         : clamp_dim(avail_w, n->min_w, n->max_w);
+    inner_w = fmaxf(0.0f, w - n->pad_l - n->pad_r);
+
+    if (!is_col && LAYOUT_FLEX_WRAP(n->flags)) {
+        float cur_x = 0.0f, cur_y = 0.0f, line_h = 0.0f;
+        int any = 0;
+        for (child = lc->first_child[idx]; child >= 0; child = lc->next_sibling[child]) {
+            const NplUiLayoutNode *cn = &lc->nodes[child];
+            float cw, ch, full_w, full_h;
+            if (LAYOUT_IS_ABS(cn->flags) || LAYOUT_IS_HIDDEN(cn->flags)) continue;
+            any = 1;
+            cw = cn->width >= 0.0f ? cn->width : lc->intr_w[child];
+            ch = cn->height >= 0.0f ? cn->height : lc->intr_h[child];
+            full_w = cw + cn->mar_l + cn->mar_r;
+            full_h = ch + cn->mar_t + cn->mar_b;
+            if (cur_x > 0.0f && cur_x + full_w > inner_w + 0.5f) {
+                cur_x = 0.0f;
+                cur_y += line_h + n->gap;
+                line_h = 0.0f;
+            }
+            cur_x += full_w + n->gap;
+            if (full_h > line_h) line_h = full_h;
+        }
+        {
+            float th = (any ? (cur_y + line_h) : 0.0f);
+            return clamp_dim(fmaxf(th, n->content_h) + n->pad_t + n->pad_b,
+                             n->min_h, n->max_h);
+        }
+    }
+
+    if (is_col && !is_grid) {
+        float sum_h = 0.0f;
+        int flow_count = 0;
+        for (child = lc->first_child[idx]; child >= 0; child = lc->next_sibling[child]) {
+            const NplUiLayoutNode *cn = &lc->nodes[child];
+            float ch, cw_avail;
+            if (LAYOUT_IS_ABS(cn->flags) || LAYOUT_IS_HIDDEN(cn->flags)) continue;
+            if (flow_count > 0) sum_h += n->gap;
+            cw_avail = fmaxf(0.0f, inner_w - cn->mar_l - cn->mar_r);
+            ch = measure_height_for_width(lc, child, cw_avail);
+            sum_h += ch + cn->mar_t + cn->mar_b;
+            flow_count++;
+        }
+        return clamp_dim(fmaxf(sum_h, n->content_h) + n->pad_t + n->pad_b,
+                         n->min_h, n->max_h);
+    }
+
+    return lc->intr_h[idx];
 }
 
 static void layout_node(LayoutCtx *lc, int idx, float x, float y, float w, float h)
@@ -160,22 +273,58 @@ static void layout_node(LayoutCtx *lc, int idx, float x, float y, float w, float
 
         for (child = lc->first_child[idx]; child >= 0; child = lc->next_sibling[child]) {
             const NplUiLayoutNode *cn = &lc->nodes[child];
-            float ch;
+            float ch, span_w;
+            int span = (!LAYOUT_IS_GRID(cn->flags) && cn->grid_cols > 0) ? cn->grid_cols : 1;
+            if (span > cols) span = cols;
             if (LAYOUT_IS_ABS(cn->flags) || LAYOUT_IS_HIDDEN(cn->flags)) continue;
+            if (col_i > 0 && col_i + span > cols) {
+                col_i = 0;
+                cur_y += row_h + n->gap;
+                row_h = 0.0f;
+            }
+            span_w = cell_w * (float)span + n->gap * (float)(span - 1);
             ch = cn->height >= 0.0f ? cn->height : lc->intr_h[child];
             layout_node(lc, child,
                         inner_x + (float)col_i * (cell_w + n->gap) + cn->mar_l,
                         cur_y + cn->mar_t,
-                        fmaxf(0.0f, cell_w - cn->mar_l - cn->mar_r), ch);
+                        fmaxf(0.0f, span_w - cn->mar_l - cn->mar_r), ch);
             if (ch + cn->mar_t + cn->mar_b > row_h) {
                 row_h = ch + cn->mar_t + cn->mar_b;
             }
-            col_i++;
+            col_i += span;
             if (col_i >= cols) {
                 col_i = 0;
                 cur_y += row_h + n->gap;
                 row_h = 0.0f;
             }
+        }
+        return;
+    }
+
+    /* Row flex-wrap pass (multi-line chip/tag/card flow) */
+    if (!is_col && LAYOUT_FLEX_WRAP(n->flags)) {
+        float cur_x = 0.0f;
+        float cur_y = 0.0f;
+        float line_h = 0.0f;
+        for (child = lc->first_child[idx]; child >= 0; child = lc->next_sibling[child]) {
+            const NplUiLayoutNode *cn = &lc->nodes[child];
+            float cw, ch, full_w, full_h;
+            if (LAYOUT_IS_ABS(cn->flags) || LAYOUT_IS_HIDDEN(cn->flags)) continue;
+            cw = cn->width >= 0.0f ? cn->width : lc->intr_w[child];
+            ch = cn->height >= 0.0f ? cn->height : lc->intr_h[child];
+            full_w = cw + cn->mar_l + cn->mar_r;
+            full_h = ch + cn->mar_t + cn->mar_b;
+            if (cur_x > 0.0f && cur_x + full_w > inner_w + 0.5f) {
+                cur_x = 0.0f;
+                cur_y += line_h + n->gap;
+                line_h = 0.0f;
+            }
+            layout_node(lc, child,
+                        inner_x + cur_x + cn->mar_l,
+                        inner_y + cur_y + cn->mar_t,
+                        cw, ch);
+            cur_x += full_w + n->gap;
+            if (full_h > line_h) line_h = full_h;
         }
         return;
     }
@@ -198,7 +347,8 @@ static void layout_node(LayoutCtx *lc, int idx, float x, float y, float w, float
             if (LAYOUT_IS_ABS(cn->flags) || LAYOUT_IS_HIDDEN(cn->flags)) continue;
             basis = cn->flex_basis >= 0.0f
                 ? cn->flex_basis
-                : (is_col ? lc->intr_h[child] : lc->intr_w[child]);
+                : (is_col ? measure_height_for_width(lc, child, fmaxf(0.0f, avail_cross - cn->mar_l - cn->mar_r))
+                          : lc->intr_w[child]);
             mar = is_col ? (cn->mar_t + cn->mar_b) : (cn->mar_l + cn->mar_r);
             total_basis += basis + mar;
             if (cn->flex_grow > 0.0f) total_grow += cn->flex_grow;
@@ -217,6 +367,9 @@ static void layout_node(LayoutCtx *lc, int idx, float x, float y, float w, float
             } else if (justify == 4) { /* space-around */
                 extra_gap = free_space / (float)flow_count;
                 cursor = extra_gap * 0.5f;
+            } else if (justify == 5) { /* space-evenly */
+                extra_gap = free_space / (float)(flow_count + 1);
+                cursor = extra_gap;
             }
         }
 
@@ -229,7 +382,8 @@ static void layout_node(LayoutCtx *lc, int idx, float x, float y, float w, float
 
             main_sz = cn->flex_basis >= 0.0f
                 ? cn->flex_basis
-                : (is_col ? lc->intr_h[child] : lc->intr_w[child]);
+                : (is_col ? measure_height_for_width(lc, child, fmaxf(0.0f, avail_cross - cn->mar_l - cn->mar_r))
+                          : lc->intr_w[child]);
             if (free_space > 0.0f && total_grow > 0.0f && cn->flex_grow > 0.0f) {
                 main_sz += free_space * (cn->flex_grow / total_grow);
             } else if (free_space < 0.0f && total_shrink > 0.0f && cn->flex_shrink > 0.0f) {
@@ -298,14 +452,16 @@ int npl_ui_layout_solve(const uint8_t *in_nodes, size_t in_len,
     last_child = (int *)malloc((size_t)count * sizeof(int));
     lc.intr_w = (float *)calloc((size_t)count, sizeof(float));
     lc.intr_h = (float *)calloc((size_t)count, sizeof(float));
+    lc.has_wrap = (uint8_t *)calloc((size_t)count, sizeof(uint8_t));
     lc.rects = (NplUiLayoutRect *)out_rects;
 
-    if (!lc.first_child || !lc.next_sibling || !last_child || !lc.intr_w || !lc.intr_h) {
+    if (!lc.first_child || !lc.next_sibling || !last_child || !lc.intr_w || !lc.intr_h || !lc.has_wrap) {
         free(lc.first_child);
         free(lc.next_sibling);
         free(last_child);
         free(lc.intr_w);
         free(lc.intr_h);
+    free(lc.has_wrap);
         return -1;
     }
 
@@ -341,5 +497,6 @@ int npl_ui_layout_solve(const uint8_t *in_nodes, size_t in_len,
     free(last_child);
     free(lc.intr_w);
     free(lc.intr_h);
+    free(lc.has_wrap);
     return count;
 }
