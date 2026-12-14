@@ -372,7 +372,7 @@
                 `(box (direction column gap 4)
                    (text (font-size 11.0 color ,(lambda () (theme-token 'text-muted)))
                          "Acrylic Tint Opacity")
-                   ,(fluent-slider opacity-val 0.2 1.0 380))
+                   ,(fluent-slider opacity-val 0.2 1.0 300))
                 (fluent-switch sw-mica "Enable Mica Backdrop")
                 (fluent-switch sw-sync "Auto-sync Cloud Tokens")
                 `(box (height 1 bg ,(lambda () (theme-token 'border-subtle))))
@@ -568,13 +568,342 @@
                    "Export your Liquid Glass vibrancy and ProMotion spring settings as a system preset."
                    (lambda () #f)))))
 
+
+;; =======================================================================
+;; Extended Full Component Galleries (all 92 new official components)
+;; =======================================================================
+(define (build-m3-gallery-view mode-sig)
+  (let ((ico-tog (make-signal #t))
+        (cb-tri (make-signal 'indeterminate))
+        (cb-on (make-signal #t))
+        (rad (make-signal 'tonal))
+        (sel-item (make-signal #t))
+        (nav-b (make-signal 'home))
+        (nav-d (make-signal 'inbox))
+        (bs-open (make-signal #f))
+        (ss-open (make-signal #f))
+        (srch (make-signal ""))
+        (day (make-signal 14))
+        (hr (make-signal 9))
+        (mn (make-signal 30))
+        (car-idx (make-signal 0)))
+    `(box (direction row flex 1 bg ,(lambda () (theme-token 'bg)))
+       ,(m3-nav-drawer "Material 3"
+          (list (list 'inbox "Inbox" 11)
+                (list 'files "Design Tokens" 13)
+                (list 'tune "Motion & Shape" 10)
+                (list 'save "Saved Specs" 19))
+          nav-d)
+       (box (direction column flex 1 padding 16 gap 10)
+         (box (direction row align center justify space-between gap 12)
+           (box (direction column gap 2)
+             ,(m3-type 'title-large "Material Design 3 · Full Component Gallery")
+             ,(m3-type 'body-small "15-step Type Scale · Expressive Split Button · Date/Time Pickers · Carousel · Sheets"
+                       (lambda () (theme-token 'text-muted))))
+           (box (width 280)
+             ,(m3-search-bar srch "Search M3 components...")))
+
+         ;; Row 1: Icon Buttons, Split Button, Badges, Circular Progress, Tooltip, Sheet triggers
+         (box (direction row align center flex-wrap #t gap 10)
+           ,(m3-icon-button 15 (lambda (_) #f) 'filled ico-tog)
+           ,(m3-icon-button 16 (lambda (_) #f) 'tonal)
+           ,(m3-icon-button 19 (lambda (_) #f) 'outlined)
+           ,(m3-split-button "Publish" (lambda (_) #f)
+              (list (list "Save Draft" (lambda (_) #f) 13)
+                    (list "Archive" (lambda (_) #f) 11)))
+           ,(m3-badge #f)
+           ,(m3-badge 42)
+           ,(m3-progress-circular 0.72 34)
+           ,(m3-tooltip (m3-button "Hover Tip" (lambda (_) #f) 'tonal) "M3 Inverse Tooltip")
+           ,(m3-button "Bottom Sheet" (lambda (_) (signal-set! bs-open #t)) 'outlined)
+           ,(m3-button "Side Sheet" (lambda (_) (signal-set! ss-open #t)) 'outlined))
+
+         ,(m3-divider 0)
+
+         ;; Row 2: 3-column structured gallery
+         (box (direction row gap 12 flex 1 align start)
+           ;; Col 1: Selection Controls + Expressive List + Menu
+           (box (direction column gap 8 flex 1)
+             ,(m3-checkbox "Tri-state Indeterminate" cb-tri)
+             ,(m3-checkbox "Dynamic Color Seed" cb-on)
+             ,(m3-radio-group '((tonal "Tonal Elevation") (elevated "Shadow Elevation")) rad)
+             ,(m3-list
+                (m3-list-item "Expressive List Item" "Morphs corner radius on select" 11 (m3-badge 3) (lambda (_) #f) sel-item)
+                (m3-list-item "Standard List Item" "4px resting radius" 13 #f (lambda (_) #f)))
+             ,(m3-menu (list (list "Duplicate Spec" (lambda (_) #f) 14)
+                             (list "Export Tokens" (lambda (_) #f) 19))))
+
+           ;; Col 2: Date Picker (28px XL corners)
+           (box (width 260)
+             ,(m3-date-picker "December 2026" day 31))
+
+           ;; Col 3: Time Picker + Multi-browse Carousel
+           (box (direction column gap 10 width 250)
+             ,(m3-time-picker hr mn)
+             ,(m3-carousel '(("Hero 3x" "Dynamic") ("Peek" "1x") ("End" "1x")) car-idx)))
+
+         ;; Bottom App Bar + Navigation Bar
+         ,(m3-bottom-app-bar
+            (list (m3-icon-button 17 (lambda (_) #f))
+                  (m3-icon-button 18 (lambda (_) #f))
+                  (m3-icon-button 19 (lambda (_) #f)))
+            (m3-fab 7 (lambda (_) #f)))
+         ,(m3-nav-bar
+            (list (list 'home "Home" 11) (list 'files "Specs" 13) (list 'tune "Tokens" 10) (list 'save "Saved" 19))
+            nav-b))
+       ,(m3-bottom-sheet bs-open "M3 Bottom Sheet"
+          (m3-type 'body-medium "28px top corners with drag handle and Escape dismissal."))
+       ,(m3-side-sheet ss-open "M3 Side Sheet"
+          (m3-type 'body-medium "Right-docked inspector panel with 16px leading corners.")))))
+
+(define (build-fluent2-gallery-view mode-sig)
+  (let ((combo (make-signal "Acrylic"))
+        (sort-c (make-signal 0))
+        (sort-a (make-signal #t))
+        (sel-rows (make-signal '(0)))
+        (drw-open (make-signal #f))
+        (rad (make-signal 'mica))
+        (rate (make-signal 4))
+        (srch (make-signal ""))
+        (spin (make-signal 24))
+        (ta (make-signal ""))
+        (tree-sel (make-signal 'app)))
+    `(box (direction column flex 1 padding 16 gap 12 bg ,(lambda () (theme-token 'bg)))
+       ;; Header bar: Title + Breadcrumb on left, Avatar + AvatarGroup + Drawer CTA on right
+       (box (direction row align center justify space-between)
+         (box (direction column gap 3)
+           ,(fluent-text 'title3 "Microsoft Fluent 2 · Full Component Gallery")
+           ,(fluent-breadcrumb (list (list "Fluent 2" (lambda (_) #f))
+                                     (list "Components" (lambda (_) #f))
+                                     "Full Gallery")))
+         (box (direction row align center gap 10)
+           ,(fluent-avatar "KW" 32 'available)
+           ,(fluent-avatar-group '("AB" "CD" "EF") 28)
+           ,(fluent-button "Open Drawer" (lambda (_) (signal-set! drw-open #t)) 'primary)))
+
+       ;; Balanced 12-column Fluent 2 Card Grid (6 + 6)
+       (box (display grid grid-cols 12 gap 14 flex 1)
+         ;; Left 6 Columns: Form Inputs Card + Selection & Status Card
+         (box (col-span 6 direction column gap 12)
+           ,(fluent-card
+              `(box (direction row align center justify space-between)
+                 ,(fluent-text 'subtitle2 "Inputs, Combobox & Validation")
+                 ,(fluent-badge "Fluent 2" 'brand))
+              (fluent-searchbox srch "Search Fluent 2 controls...")
+              (fluent-field "Surface Material (Combobox)"
+                (fluent-combobox '("Mica" "Acrylic" "Smoke" "Solid") combo "Filter material...")
+                "Validated Fluent 2 token" 'success)
+              `(box (direction row align center gap 12)
+                 (box (flex 1) ,(fluent-spin-button spin 0 100 4))
+                 ,(fluent-rating rate 5))
+              (fluent-textarea ta "Multi-line Fluent 2 Textarea (no line-number gutter)..." 68))
+
+           ,(fluent-card
+              (fluent-text 'subtitle2 "Selection, Tags & Loading States")
+              (fluent-radio-group '((mica "Mica Alt Surface") (acrylic "Acrylic Backdrop Blur")) rad)
+              (fluent-tag-group
+                (fluent-tag "Fluent 2" (lambda (_) #f))
+                (fluent-tag "4px / 8px" (lambda (_) #f))
+                (fluent-tag "Directional Shadow"))
+              (fluent-divider "Status & Loading")
+              `(box (direction row align center justify space-between gap 12)
+                 ,(fluent-spinner "Syncing tokens" 22)
+                 ,(fluent-link "Fluent 2 Spec" (lambda (_) #f))
+                 (box (direction row align center gap 8)
+                   ,(fluent-skeleton 24 24 12.0)
+                   (box (direction column gap 4)
+                     ,(fluent-skeleton 76 8 4.0)
+                     ,(fluent-skeleton 52 8 4.0))))))
+
+         ;; Right 6 Columns: DataGrid Card + Navigation Card + Overlays & Toast Card
+         (box (col-span 6 direction column gap 12)
+           ,(fluent-card
+              `(box (direction row align center justify space-between)
+                 ,(fluent-text 'subtitle2 "Sortable DataGrid")
+                 ,(fluent-badge "4 rows" 'tint))
+              (fluent-data-grid
+                '("Component" "Category" "Status")
+                '(("DataGrid" "Data" "Verified")
+                  ("Combobox" "Input" "Verified")
+                  ("Tree" "Navigation" "Verified")
+                  ("Toast" "Feedback" "Verified"))
+                sort-c sort-a sel-rows))
+
+           ,(fluent-card
+              (fluent-text 'subtitle2 "Navigation Tree & Accordion")
+              `(box (direction row gap 12 align start)
+                 (box (flex 1)
+                   ,(fluent-tree '((root "npl-ui" ((app "fluent2.sld") (ext "fluent2-ext.sld")))) tree-sel))
+                 (box (flex 1)
+                   ,(fluent-accordion
+                      (list (list "Elevation Ramp" (fluent-text 'caption1 "Shadow2..Shadow64 directional depth") #t)
+                            (list "Motion Curve" (fluent-text 'caption1 "Fast-Out Decelerate 187ms") #f))))))
+
+           ,(fluent-card
+              (fluent-text 'subtitle2 "Feedback, Popover & Menu")
+              (fluent-toast "Tokens Verified" "All 25 Fluent 2 extended controls rendered at 120Hz." 'success (lambda (_) #f))
+              `(box (direction row align start justify space-between gap 12)
+                 (box (direction row align center gap 8)
+                   ,(fluent-tooltip (fluent-button "Tooltip" (lambda (_) #f) 'secondary) "Fluent 2 Tooltip")
+                   ,(fluent-popover
+                      (lambda (tog open) (fluent-button "Popover" (lambda (_) (tog)) 'secondary))
+                      (lambda (close) (fluent-text 'caption1 "Elevated Popover Surface"))))
+                 ,(fluent-menu (list (list "Inspect Node" (lambda (_) #f) 10)
+                                     (list "Copy Token" (lambda (_) #f) 13)))))))
+
+       ,(fluent-drawer drw-open "Fluent 2 Inspector Drawer" 'right
+          (fluent-text 'body1 "Right-docked overlay drawer with Escape dismissal.")))))
+
+(define (build-carbon-gallery-view mode-sig)
+  (let ((cb (make-signal #t))
+        (rad (make-signal 'g90))
+        (cs (make-signal 'yaml))
+        (dd (make-signal "us-east-1"))
+        (ms (make-signal '("GPU" "120Hz")))
+        (day (make-signal 14))
+        (files (make-signal '("cluster-manifest.yaml" "carbon-g90.json")))
+        (il-st (make-signal 'finished))
+        (num (make-signal 16))
+        (srch (make-signal ""))
+        (sl (make-signal 64.0))
+        (ta (make-signal ""))
+        (tree-sel (make-signal 'svc))
+        (tbl-sel (make-signal '(0))))
+    `(box (direction column flex 1 padding 16 gap 10 bg ,(lambda () (theme-token 'bg)))
+       (box (direction row align center justify space-between)
+         (box (direction column gap 2)
+           ,(carbon-type 'heading-03 "IBM Carbon v11 · Full Component Gallery (0px Sharp)")
+           ,(carbon-type 'label-01 "White / g10 / g90 / g100 Themes · Zero Shadows · IBM Plex Scale · 2x 16-Col Grid"
+                         (lambda () (theme-token 'text-muted))))
+         (box (direction row align center gap 8)
+           ,(carbon-inline-loading il-st "All checks passed")
+           ,(carbon-loading 22)
+           ,(carbon-overflow-menu (list (list "Restart Cluster" (lambda (_) #f))
+                                        (list "Download Logs" (lambda (_) #f))))))
+
+       (box (direction row gap 14 flex 1 align start)
+         ;; Col 1: Search, Content Switcher, Code Snippet, Dropdown, MultiSelect, Number, Slider, Progress
+         (box (direction column gap 8 flex 1)
+           ,(carbon-search srch "Filter IBM Carbon resources...")
+           ,(carbon-content-switcher '((yaml "YAML") (json "JSON") (hcl "HCL")) cs)
+           ,(carbon-code-snippet "npl --locked test --suite carbon-v11")
+           (box (direction row gap 8)
+             (box (flex 1) ,(carbon-dropdown "Region" '("us-east-1" "eu-west-1" "ap-east-1") dd))
+             (box (flex 1) ,(carbon-multi-select "Flags" '("GPU" "120Hz" "ZeroShadow") ms)))
+           ,(carbon-number-input "Worker Replicas" num 1 64 1)
+           ,(carbon-slider "Batch Concurrency" sl 0.0 100.0)
+           ,(carbon-progress-bar "Cluster Rollout" 0.82)
+           (box (direction row align center gap 12)
+             ,(carbon-checkbox "Immutable Audit" cb)
+             ,(carbon-link "Carbon Spec" (lambda (_) #f))
+             ,(carbon-skeleton 56 12)))
+
+         ;; Col 2: Batch Data Table, Structured List, Date Picker, File Uploader, Tree, Radio, TextArea
+         (box (direction column gap 8 flex 1)
+           ,(carbon-data-table-advanced
+              '("Service" "Zone" "State")
+              '(("api-gateway" "us-east-1" "Running")
+                ("wgpu-worker" "eu-cent-1" "Running"))
+              tbl-sel #f)
+           (box (direction row gap 8 align start)
+             (box (flex 1)
+               ,(carbon-structured-list '("Invariant" "Value") '(("Corner Radius" "0px") ("Drop Shadow" "None"))))
+             (box (width 225)
+               ,(carbon-date-picker "Dec 2026" day 31)))
+           (box (direction row gap 8 align start)
+             (box (flex 1) ,(carbon-file-uploader files (lambda (_) #f)))
+             (box (flex 1) ,(carbon-tree-view '((cluster "prod-k8s" ((svc "gateway") (log "audit")))) tree-sel)))
+           (box (direction row align center gap 12)
+             ,(carbon-radio-group '((g90 "Gray 90") (g100 "Gray 100")) rad)
+             ,(carbon-list '("0px sharp corners" "2x 16-col grid") #t)
+             ,(carbon-tooltip (carbon-button "Tip" (lambda (_) #f) 'ghost) "0px Carbon Tooltip")
+             ,(carbon-popover (lambda (t o) (carbon-button "Pop" (lambda (_) (t)) 'tertiary))
+                              (lambda (c) (carbon-type 'label-01 "Sharp Popover"))))
+           ,(carbon-text-area "Audit Annotation" ta "Zero-shadow architectural note..." 44))))))
+
+(define (build-apple-gallery-view mode-sig)
+  (let ((al-open (make-signal #f))
+        (as-open (make-signal #f))
+        (tab (make-signal 'browse))
+        (pg (make-signal 1))
+        (col (make-signal #x0A84FFFF))
+        (day (make-signal 14))
+        (pck (make-signal "ProMotion 120Hz"))
+        (cb (make-signal #t))
+        (rad (make-signal 'glass))
+        (tf (make-signal ""))
+        (tv (make-signal ""))
+        (toks (make-signal '("SwiftUI" "LiquidGlass" "Metal" "120Hz")))
+        (out-sel (make-signal 'scene)))
+    `(box (direction column flex 1 padding 16 gap 10 bg ,(lambda () (theme-token 'bg)))
+       (box (direction row align center justify space-between)
+         (box (direction column gap 2)
+           ,(hig-type 'title2 "Apple HIG · Full Component Gallery")
+           ,(hig-path-control '("Macintosh HD" "Developer" "npl-ui" "apple-hig-ext.sld")))
+         (box (direction row align center gap 8)
+           ,(hig-button "Alert" (lambda (_) (signal-set! al-open #t)) 'tinted)
+           ,(hig-button "Action Sheet" (lambda (_) (signal-set! as-open #t)) 'filled)))
+
+       (box (direction row gap 14 flex 1 align start)
+         ;; Col 1: Controls, Token Field, Picker, Color Well, Progress & Gauge, Text View
+         (box (direction column gap 10 flex 1)
+           ,(hig-box "Controls, Tokens & Pickers"
+              (hig-text-field tf "Spotlight filter...")
+              (hig-token-field toks)
+              `(box (direction row align center justify space-between gap 10)
+                 ,(hig-picker '("ProMotion 120Hz" "Standard 60Hz" "Adaptive") pck)
+                 ,(hig-color-well col))
+              `(box (direction row align center gap 16)
+                 ,(hig-checkbox "Continuous Squircle" cb)
+                 ,(hig-radio-group '((glass "Liquid Glass") (solid "Opaque")) rad)))
+           ,(hig-box "Progress Indicators, Horseshoe Gauge & Page Control"
+              (hig-progress-linear 0.78)
+              `(box (direction row align center justify space-evenly gap 12)
+                 ,(hig-progress-ring 0.68 40)
+                 ,(hig-gauge "GPU 82%" 0.82 58)
+                 ,(hig-page-control 5 pg)))
+           ,(hig-text-view tv "Apple HIG multi-line text view..." 52))
+
+         ;; Col 2: Date Picker, Outline View, Context Menu, Popover
+         (box (direction column gap 10 flex 1)
+           ,(hig-date-picker "December 2026" day 31)
+           (box (direction row gap 10 align start)
+             (box (flex 1)
+               ,(hig-box "Outline View"
+                  (hig-outline-view '((root "Workspace" ((scene "scene.sld") (gpu "quad.wgsl")))) out-sel)))
+             (box (direction column gap 8)
+               ,(hig-context-menu (list (list "Quick Look" (lambda (_) #f) 9)
+                                        (list "Duplicate" (lambda (_) #f) 14)
+                                        (list "Save Preset" (lambda (_) #f) 19)))
+               ,(hig-popover
+                  (lambda (t o) (hig-button "Glass Popover" (lambda (_) (t)) 'gray))
+                  (lambda (c) (hig-type 'footnote "Liquid Glass Popover")))))))
+
+       ;; Floating Liquid Glass Capsule Tab Bar
+       (box (direction row justify center)
+         ,(hig-tab-bar
+            (list (list 'browse "Browse" 11)
+                  (list 'search "Search" 9)
+                  (list 'tune "Display" 10)
+                  (list 'save "Library" 19))
+            tab))
+
+       ,(hig-alert al-open "Apply Display Profile?"
+          "Liquid Glass vibrancy and 120Hz ProMotion springs will take effect immediately."
+          (list (list "Cancel" (lambda (_) #f) 'default)
+                (list "Apply" (lambda (_) #f) 'primary)))
+       ,(hig-action-sheet as-open "Export Options"
+          (list (list "Export High-DPI PNG" (lambda (_) #f))
+                (list "Reset Defaults" (lambda (_) #f) 'destructive))))))
+
 ;; =======================================================================
 ;; Top Switcher + Root App
 ;; =======================================================================
-(define (make-showcase initial-ds initial-mode show-switcher?)
+(define (make-showcase initial-ds initial-mode initial-page show-switcher?)
   (lambda ()
     (let ((ds-sig (make-signal initial-ds))
-          (mode-sig (make-signal initial-mode)))
+          (mode-sig (make-signal initial-mode))
+          (page-sig (make-signal initial-page)))
       (create-effect
         (lambda ()
           (apply-ds-theme! (signal-get ds-sig) (signal-get mode-sig))))
@@ -607,6 +936,19 @@
                             (fluent2 . "Fluent 2")
                             (carbon . "IBM Carbon")
                             (apple . "Apple HIG"))))
+                    (box (direction row align center gap 8)
+                      ,(pressable
+                         (lambda (_)
+                           (signal-update! page-sig
+                             (lambda (p) (if (eq? p 'workspace) 'gallery 'workspace))))
+                         (lambda (hovered active focused)
+                           `(box (height 26 padding (0 10) radius 6.0
+                                  align center justify center
+                                  bg ,(lambda () (if (eq? (signal-get page-sig) 'gallery) #x2563EBFF (if (signal-get hovered) #x27272AFF #x1C1C20FF)))
+                                  border-width 1.0 border-color #x3F3F46FF)
+                              (text (font-size 11.0 weight 600 wrap none color #xFFFFFFFF)
+                                    ,(lambda ()
+                                       (if (eq? (signal-get page-sig) 'gallery) "Full Gallery" "Workspace"))))))
                     ,(pressable
                        (lambda (_)
                          (signal-update! mode-sig
@@ -618,22 +960,30 @@
                                 border-width 1.0 border-color #x3F3F46FF)
                             (text (font-size 11.0 weight 600 wrap none color #xE4E4E7FF)
                                   ,(lambda ()
-                                     (if (eq? (signal-get mode-sig) 'dark) "Light Mode" "Dark Mode"))))))))
+                                     (if (eq? (signal-get mode-sig) 'dark) "Light Mode" "Dark Mode")))))))))
                '())
-         ,(ui-show (lambda () (eq? (signal-get ds-sig) 'm3))
+         ,(ui-show (lambda () (and (eq? (signal-get ds-sig) 'm3) (eq? (signal-get page-sig) 'workspace)))
                    (lambda () (build-m3-view mode-sig)))
-         ,(ui-show (lambda () (eq? (signal-get ds-sig) 'fluent2))
+         ,(ui-show (lambda () (and (eq? (signal-get ds-sig) 'm3) (eq? (signal-get page-sig) 'gallery)))
+                   (lambda () (build-m3-gallery-view mode-sig)))
+         ,(ui-show (lambda () (and (eq? (signal-get ds-sig) 'fluent2) (eq? (signal-get page-sig) 'workspace)))
                    (lambda () (build-fluent2-view mode-sig)))
-         ,(ui-show (lambda () (eq? (signal-get ds-sig) 'carbon))
+         ,(ui-show (lambda () (and (eq? (signal-get ds-sig) 'fluent2) (eq? (signal-get page-sig) 'gallery)))
+                   (lambda () (build-fluent2-gallery-view mode-sig)))
+         ,(ui-show (lambda () (and (eq? (signal-get ds-sig) 'carbon) (eq? (signal-get page-sig) 'workspace)))
                    (lambda () (build-carbon-view mode-sig)))
-         ,(ui-show (lambda () (eq? (signal-get ds-sig) 'apple))
-                   (lambda () (build-apple-view mode-sig)))))))
+         ,(ui-show (lambda () (and (eq? (signal-get ds-sig) 'carbon) (eq? (signal-get page-sig) 'gallery)))
+                   (lambda () (build-carbon-gallery-view mode-sig)))
+         ,(ui-show (lambda () (and (eq? (signal-get ds-sig) 'apple) (eq? (signal-get page-sig) 'workspace)))
+                   (lambda () (build-apple-view mode-sig)))
+         ,(ui-show (lambda () (and (eq? (signal-get ds-sig) 'apple) (eq? (signal-get page-sig) 'gallery)))
+                   (lambda () (build-apple-gallery-view mode-sig)))))))
 
 ;; ---- CLI Entrypoint ---------------------------------------------------
 (define (parse-args args)
-  (let loop ((rest (cdr args)) (ds 'm3) (mode 'dark) (png-path #f))
+  (let loop ((rest (cdr args)) (ds 'm3) (mode 'dark) (page 'workspace) (png-path #f))
     (cond
-      ((null? rest) (values ds mode png-path))
+      ((null? rest) (values ds mode page png-path))
       ((and (string=? (car rest) "--ds") (pair? (cdr rest)))
        (let ((v (cadr rest)))
          (loop (cddr rest)
@@ -642,21 +992,25 @@
                      ((string=? v "carbon") 'carbon)
                      ((string=? v "apple") 'apple)
                      (else 'm3))
-               mode png-path)))
+               mode page png-path)))
+      ((and (string=? (car rest) "--page") (pair? (cdr rest)))
+       (loop (cddr rest) ds mode
+             (if (string=? (cadr rest) "gallery") 'gallery 'workspace)
+             png-path))
       ((string=? (car rest) "--light")
-       (loop (cdr rest) ds 'light png-path))
+       (loop (cdr rest) ds 'light page png-path))
       ((and (string=? (car rest) "--headless-png") (pair? (cdr rest)))
-       (loop (cddr rest) ds mode (cadr rest)))
+       (loop (cddr rest) ds mode page (cadr rest)))
       (else
-       (loop (cdr rest) ds mode png-path)))))
+       (loop (cdr rest) ds mode page png-path)))))
 
-(let-values (((ds mode png-path) (parse-args (command-line))))
+(let-values (((ds mode page png-path) (parse-args (command-line))))
   (if png-path
-      (let* ((w 1160)
-             (h 740)
-             (rgba (ui-run-headless-frame w h (make-showcase ds mode #t) 1.0)))
+      (let* ((w 1220)
+             (h 820)
+             (rgba (ui-run-headless-frame w h (make-showcase ds mode page #t) 1.0)))
         (write-headless-png png-path w h rgba)
-        (display "Wrote ") (display ds) (display " headless PNG to ")
+        (display "Wrote ") (display ds) (display " (") (display page) (display ") headless PNG to ")
         (display png-path) (newline))
-      (ui-run "NPL UI — 4 Design Systems Showcase" 1220 780
-              (make-showcase ds mode #t))))
+      (ui-run "NPL UI — 4 Design Systems Showcase" 1240 820
+              (make-showcase ds mode page #t))))
