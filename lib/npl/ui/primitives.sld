@@ -7,7 +7,7 @@
 ;   - focus-trap, roving-tabindex, portal
 (define-library (npl ui primitives)
   (export pressable draggable scroll-view virtual-list virtual-list-lazy
-          focus-trap roving-tabindex portal)
+          focus-trap roving-tabindex portal disclosure radio-group sheet-overlay)
   (import (scheme base)
           (npl ui native)
           (npl ui signal)
@@ -85,7 +85,7 @@
       (let ((container
              (mount-vnode
                `(scroll-view (flex 1 height ,viewport-height clip #t
-                               direction column)
+                              direction column)
                   ,(ui-for slice
                      (lambda (pair) (key-fn (cdr pair)))
                      (lambda (pair-sig)
@@ -249,4 +249,49 @@
     ;; Portal overlay: top-layer container painted outside all scroll clips
     (define (portal x y w h child)
       `(portal (position absolute x ,x y ,y width ,w height ,h)
-         ,child))))
+         ,child))
+    ;; Headless disclosure (collapsible/accordion):
+    ;; calls (render-fn open-sig toggle-fn)
+    (define (disclosure initial-open? render-fn)
+      (let* ((open-sig (make-signal initial-open?))
+             (toggle! (lambda _ (signal-update! open-sig not))))
+        (render-fn open-sig toggle!)))
+
+    ;; Headless radio-group with keyboard arrow navigation:
+    ;; calls (render-fn selected-sig select-fn key-handler)
+    (define (radio-group options selected-sig on-change render-fn)
+      (let* ((count (length options))
+             (select! (lambda (idx)
+                        (signal-set! selected-sig idx)
+                        (if on-change (on-change idx))))
+             (key-fn (roving-tabindex count selected-sig on-change)))
+        (render-fn selected-sig select! key-fn)))
+
+    ;; Headless modal/sheet overlay rendered in top-layer portal with backdrop scrim
+    ;; and Escape-key dismissal.
+    (define (sheet-overlay open-sig on-close content-fn . opt-scrim)
+      (let ((scrim (if (pair? opt-scrim) (car opt-scrim) #x00000077)))
+        (ui-show open-sig
+          (lambda ()
+            (let ((node
+                   (mount-vnode
+                     `(portal (position absolute x 0 y 0
+                               width ,(lambda ()
+                                        (let ((w (vector-ref (signal-get window-size-signal) 0)))
+                                          (if (> w 0.0) w 1200.0)))
+                               height ,(lambda ()
+                                         (let ((h (vector-ref (signal-get window-size-signal) 1)))
+                                           (if (> h 0.0) h 760.0)))
+                               align center justify center bg ,scrim)
+                        ,(content-fn)))))
+              (node-prop-set! node 'focusable #t)
+              (node-prop-set! node 'on-key-down
+                (lambda (ev)
+                  (if (= (car ev) KEY-ESCAPE)
+                      (begin
+                        (signal-set! open-sig #f)
+                        (if on-close (on-close))
+                        'stop)
+                      #f)))
+              node)))))
+))

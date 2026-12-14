@@ -8,7 +8,12 @@
           with-suspense with-error-boundary make-resource resource-value
           define-component mount-vnode ui-show ui-for
           make-scene-root scene-layout! scene-paint! scene-corner-style!
-          node-animate-spring-vel! ui-timeline to stagger parallel
+          node-animate-spring-vel! node-animate-tween! spring-from-response
+          motion-m3-emphasized-decel motion-m3-emphasized-accel motion-m3-standard
+          motion-fluent-decel motion-fluent-fast
+          motion-carbon-productive motion-carbon-expressive
+          motion-apple-snappy motion-apple-bouncy motion-apple-smooth
+          ui-timeline to to-tween stagger parallel
           dark-theme light-theme theme-token with-theme toggle-theme! set-theme!
           make-theme-from-seed extend-theme theme-contrast
           tw tw-token
@@ -23,7 +28,7 @@
           window-size-signal
           make-text-buffer text-buffer-text text-buffer-set!
           text-x-for-col text-col-for-x
-          pressable draggable scroll-view virtual-list virtual-list-lazy portal
+          pressable draggable scroll-view virtual-list virtual-list-lazy portal disclosure radio-group sheet-overlay
           ui-icon ui-button ui-text-input ui-text-area ui-checkbox ui-switch ui-slider
           ui-select ui-tabs ui-split-pane ui-tree-view ui-data-table
           ui-menu ui-dialog ui-toast glass-panel surface-panel

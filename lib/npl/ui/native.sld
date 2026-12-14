@@ -23,7 +23,7 @@
           ui-scene-paint ui-scene-node-add-child
           ui-scene-node-remove-child ui-scene-node-set-children
           ui-scene-node-destroy ui-scene-layout ui-scene-hit-test
-          ui-scene-animate-spring ui-scene-animate-spring-vel
+          ui-scene-animate-spring ui-scene-animate-spring-vel ui-scene-animate-tween
           ui-scene-oscillate ui-scene-oscillate-stop
           ui-scene-set-corner-style
           ui-scene-tick ui-scene-active-anims
@@ -188,6 +188,7 @@
        (define scene-hit-test-raw #f)
        (define scene-spring-raw #f)
        (define scene-spring-vel-raw #f)
+       (define scene-tween-raw #f)
        (define scene-osc-raw #f)
        (define scene-osc-stop-raw #f)
        (define scene-corner-style-raw #f)
@@ -254,6 +255,7 @@
                            (set! scene-hit-test-raw (ffi-procedure "npl_ui_scene_hit_test_ffi" 3))
                            (set! scene-spring-raw (ffi-procedure "npl_ui_scene_animate_spring_ffi" 5))
                            (set! scene-spring-vel-raw (ffi-procedure "npl_ui_scene_animate_spring_vel_ffi" 7))
+                           (set! scene-tween-raw (ffi-procedure "npl_ui_scene_animate_tween_ffi" 8))
                            (set! scene-osc-raw (ffi-procedure "npl_ui_scene_oscillate_ffi" 6))
                            (set! scene-osc-stop-raw (ffi-procedure "npl_ui_scene_oscillate_stop_ffi" 2))
                            (set! scene-corner-style-raw (ffi-procedure "npl_ui_scene_set_corner_style_ffi" 1))
@@ -285,7 +287,7 @@
                                               scene-paint-raw
                                               scene-layout-raw scene-simulate-resize-raw
                                               scene-hit-test-raw scene-tick-raw
-                                              scene-spring-vel-raw
+                                              scene-spring-vel-raw scene-tween-raw
                                               scene-corner-style-raw
                                               text-measure-raw text-shape-raw
                                               path-tess-raw icon-emit-raw
@@ -469,6 +471,9 @@
     (define (ui-scene-animate-spring-vel id ch pos vel target k d)
       (require-ui-native!)
       (scene-spring-vel-raw id ch pos vel target k d))
+    (define (ui-scene-animate-tween id ch target dur x1 y1 x2 y2)
+      (require-ui-native!)
+      (scene-tween-raw id ch target dur x1 y1 x2 y2))
     (define (ui-scene-oscillate id ch base amp freq phase)
       (require-ui-native!)
       (scene-osc-raw id ch base amp freq phase))
