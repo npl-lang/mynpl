@@ -126,7 +126,8 @@
                       (cons (list (ncm-track-artist-id tr)
                                   ar-name
                                   (ncm-track-album tr)
-                                  cnt)
+                                  cnt
+                                  (ncm-track-cover-url tr))
                             acc))))))))
 
 ;; Group a flat list into rows of at most `cols` elements
@@ -699,6 +700,42 @@
                   (painter-text! p (artist-fn) 16.0 (- h 24.0)
                                  12.0 #xFFFFFFCC (- w 28.0))))))))
 
+    ;; Shared reactive cover-art cache (url -> signal of decoded GPU image ID)
+    (define cover-cache '())
+    (define (get-cover-sig url)
+      (if (or (not (string? url)) (= (string-length url) 0))
+          (make-signal -1)
+          (let ((hit (assoc url cover-cache)))
+            (if hit
+                (cdr hit)
+                (let ((sig (make-signal -1)))
+                  (set! cover-cache (cons (cons url sig) cover-cache))
+                  (if (and live-fetch? (ui-media-available?))
+                      (ui-spawn-async
+                        (lambda ()
+                          (let ((cid (ncm-fetch-cover-image url 180)))
+                            (if (> cid 0)
+                                (ui-enqueue-main!
+                                  (lambda () (signal-set! sig cid))))))
+                        #f))
+                  sig)))))
+
+    ;; Compact square thumbnail backed by the shared cover cache
+    (define (nune-thumb-tile size cov-url label)
+      (let ((cov-sig (get-cover-sig cov-url))
+            (fallback-col (nune-accent-for-idx (string-hash-idx label)))
+            (mono (if (> (string-length label) 0) (substring label 0 1) "♪")))
+        `(box (width ,size height ,size flex-shrink 0 clip #t)
+           ,(canvas size size
+              (lambda (p w h)
+                (let ((cid (signal-get cov-sig)))
+                  (if (> cid 0)
+                      (painter-image! p cid 0.0 0.0 w h)
+                      (begin
+                        (painter-quad! p 0.0 0.0 w h fallback-col 0.0)
+                        (painter-text! p mono (* w 0.30) (* h 0.28)
+                                       (* h 0.42) #xFFFFFFFF (* w 0.65))))))))))
+
     ;; Reusable clickable link chip (for jumping to Artist or Album from any song)
     (define (nune-link-text label font-sz color-fn on-click)
       (pressable
@@ -710,56 +747,62 @@
                     color ,(lambda () (if (signal-get h) NUNE-MAGENTA (color-fn))))
                    ,label)))))
 
-    ;; Reusable Metro Album Card (clicking jumps to Album Detail view)
+    ;; Reusable Metro Album Card (loads real cover art; clicking jumps to Album Detail view)
     (define (nune-album-card al-entry tile-size)
-      (let ((al-id   (list-ref al-entry 0))
-            (al-name (list-ref al-entry 1))
-            (ar-id   (list-ref al-entry 2))
-            (ar-name (list-ref al-entry 3))
-            (cov-url (list-ref al-entry 4))
-            (cnt     (list-ref al-entry 5)))
+      (let* ((al-id   (list-ref al-entry 0))
+             (al-name (list-ref al-entry 1))
+             (ar-id   (list-ref al-entry 2))
+             (ar-name (list-ref al-entry 3))
+             (cov-url (list-ref al-entry 4))
+             (cnt     (list-ref al-entry 5))
+             (cov-sig (get-cover-sig cov-url))
+             (badge   (string-append (number->string cnt) (if (= cnt 1) " TRACK" " TRACKS")))
+             (accent  (nune-accent-for-idx (string-hash-idx al-name))))
         (pressable
           (lambda (_) (open-album! al-id al-name ar-id ar-name cov-url))
           (lambda (_h _a _f)
-            `(box (width ,tile-size height ,tile-size padding 12 direction column justify space-between
-                   bg ,(nune-accent-for-idx (string-hash-idx al-name))
+            `(box (width ,tile-size height ,tile-size flex-shrink 0 clip #t
                    ,@(nune-enter 0.0 10.0 0.94 nune-spring-snappy)
                    while-hover ((scale 1.04) (translate-y -3.0))
                    while-tap ((scale 0.95)))
-               (text (font-size 10.0 weight 700 wrap none color #xFFFFFFBB)
-                     ,(string-append (number->string cnt) (if (= cnt 1) " TRACK" " TRACKS")))
-               (box (direction column gap 2 clip #t)
-                 (text (font-size 13.0 weight 700 wrap none color #xFFFFFFFF) ,al-name)
-                 (text (font-size 11.0 wrap none color #xFFFFFFCC) ,ar-name)))))))
+               ,(canvas tile-size tile-size
+                  (lambda (p w h)
+                    (let ((cid (signal-get cov-sig)))
+                      (if (> cid 0)
+                          (painter-image! p cid 0.0 0.0 w h)
+                          (painter-quad! p 0.0 0.0 w h accent 0.0))
+                      (painter-quad! p 6.0 6.0 66.0 18.0 #x00000080 2.0)
+                      (painter-text! p badge 10.0 9.0 9.5 #xFFFFFFEE 58.0)
+                      (painter-quad! p 0.0 (- h 46.0) w 46.0 #x000000B0 0.0)
+                      (painter-text! p al-name 10.0 (- h 40.0) 12.5 #xFFFFFFFF (- w 20.0))
+                      (painter-text! p ar-name 10.0 (- h 20.0) 10.5 #xFFFFFFCC (- w 20.0))))))))))
 
-    ;; Reusable Metro Artist Card (clicking jumps to Artist Detail view)
+    ;; Reusable Metro Artist Card (fixed non-shrinking avatar + clipped text + cover art)
     (define (nune-artist-card ar-entry)
       (let ((ar-id    (list-ref ar-entry 0))
             (ar-name  (list-ref ar-entry 1))
             (top-al   (list-ref ar-entry 2))
-            (cnt      (list-ref ar-entry 3)))
+            (cnt      (list-ref ar-entry 3))
+            (cov-url  (list-ref ar-entry 4)))
         (pressable
           (lambda (_) (open-artist! ar-id ar-name))
           (lambda (h _a _f)
-            `(box (width 208 height 84 padding 14 direction row align center gap 12
+            `(box (width 208 height 84 flex-shrink 0 padding 12 direction row align center gap 12 clip #t
                    bg ,(lambda () (if (signal-get h) (ncol dark-sig 'hover) (ncol dark-sig 'surface)))
                    border-width 1.0 border-color ,(lambda () (ncol dark-sig 'border))
                    ,@(nune-enter 0.0 10.0 0.96 nune-spring-snappy)
                    while-hover ((scale 1.03) (translate-y -2.0))
                    while-tap ((scale 0.96)))
-               (box (width 44 height 44 align center justify center
-                     bg ,(nune-accent-for-idx (string-hash-idx ar-name)))
-                 (text (font-size 18.0 weight 700 wrap none color #xFFFFFFFF)
-                       ,(if (> (string-length ar-name) 0)
-                            (substring ar-name 0 1)
-                            "♪")))
-               (box (flex 1 direction column gap 3 clip #t)
-                 (text (font-size 14.0 weight 700 wrap none
+               ,(nune-thumb-tile 48 cov-url ar-name)
+               (box (width 124 flex-shrink 0 direction column gap 4 clip #t)
+                 (text (font-size 13.0 weight 700 wrap none
                         color ,(lambda () (ncol dark-sig 'text)))
                        ,ar-name)
                  (text (font-size 11.0 wrap none
                         color ,(lambda () (ncol dark-sig 'muted)))
-                       ,(string-append (number->string cnt) " tracks · " top-al))))))))
+                       ,(string-append (number->string cnt)
+                                       (if (= cnt 1) " track · " " tracks · ")
+                                       top-al))))))))
 
     ;; ---- View 1: quickplay (Metro Tile Wall + Search + Top Tracks) ----
     (define (build-quickplay-view)
@@ -884,6 +927,7 @@
                                                        NUNE-MAGENTA
                                                        (ncol dark-sig 'muted))))
                                          ,(lambda () (format-track-num (car (signal-get pair-sig)))))
+                                   ,(nune-thumb-tile 28 (ncm-track-cover-url tr) (ncm-track-title tr))
                                    (text (font-size 13.0 weight 600 wrap none
                                           color ,(lambda ()
                                                    (cond
@@ -1063,6 +1107,7 @@
                                     (lambda (_) (play-track-at! (car (untrack (lambda () (signal-get pair-sig))))))
                                     (lambda (h _a _f)
                                       `(box (flex 1 direction row align center gap 8 clip #t padding (4 0))
+                                         ,(nune-thumb-tile 24 (ncm-track-cover-url tr) (ncm-track-title tr))
                                          (text (font-size 13.0
                                                 weight ,(lambda () (if (is-current-track? tr) 700 400))
                                                 wrap none
@@ -1132,6 +1177,7 @@
                                   `(box (flex 1 direction row align center gap 12 clip #t padding (4 0))
                                      (text (font-size 11.0 weight 700 wrap none color ,(lambda () (ncol dark-sig 'muted)))
                                            ,(lambda () (format-track-num (car (signal-get pair-sig)))))
+                                     ,(nune-thumb-tile 26 (ncm-track-cover-url tr) (ncm-track-title tr))
                                      (text (font-size 13.0 weight 600 wrap none
                                             color ,(lambda ()
                                                      (cond
@@ -1171,6 +1217,7 @@
                                 (lambda (h _a _f)
                                   `(box (flex 1 direction row align center gap 10 clip #t padding (4 0))
                                      (text (font-size 14.0 weight 700 wrap none color ,NUNE-MAGENTA) "♥")
+                                     ,(nune-thumb-tile 26 (ncm-track-cover-url tr) (ncm-track-title tr))
                                      (text (font-size 13.0 weight 600 wrap none
                                             color ,(lambda ()
                                                      (cond
@@ -1200,7 +1247,24 @@
                ,@(nune-enter (* 48.0 dir) 0.0 1.0 nune-metro-decel))
            ;; Top Breadcrumb + Metro Artist Header
            (box (height 94 flex-shrink 0 direction row align center justify space-between)
-             (box (direction column gap 6)
+             (box (direction row align center gap 16)
+               ,(let ((art-sig (make-computed
+                                 (lambda ()
+                                   (let ((ts (signal-get artist-tracks-sig)))
+                                     (if (pair? ts)
+                                         (signal-get (get-cover-sig (ncm-track-cover-url (car ts))))
+                                         -1))))))
+                  `(box (width 72 height 72 flex-shrink 0 clip #t)
+                     ,(canvas 72 72
+                        (lambda (p w h)
+                          (let ((cid (signal-get art-sig)))
+                            (if (> cid 0)
+                                (painter-image! p cid 0.0 0.0 w h)
+                                (begin
+                                  (painter-quad! p 0.0 0.0 w h (nune-accent-for-idx (string-hash-idx ar-name)) 0.0)
+                                  (painter-text! p (if (> (string-length ar-name) 0) (substring ar-name 0 1) "♪")
+                                                 22.0 18.0 30.0 #xFFFFFFFF 40.0))))))))
+               (box (direction column gap 6)
                ,(pressable (lambda (_) (switch-view! (untrack (lambda () (signal-get prev-view-sig)))))
                   (lambda (h _a _f)
                     `(text (font-size 11.0 weight 700 wrap none
@@ -1218,6 +1282,7 @@
                               "Loading artist catalog..."
                               (string-append (number->string (length als)) " albums  ·  "
                                              (number->string (length ts)) " top tracks"))))))
+             )
              ;; Play All / Shuffle Actions
              (box (direction row align center gap 10)
                ,(pressable
@@ -1291,6 +1356,7 @@
                                 `(box (flex 1 direction row align center gap 10 clip #t padding (4 0))
                                    (text (font-size 11.0 weight 700 wrap none color ,(lambda () (ncol dark-sig 'muted)))
                                          ,(lambda () (format-track-num (car (signal-get pair-sig)))))
+                                   ,(nune-thumb-tile 26 (ncm-track-cover-url tr) (ncm-track-title tr))
                                    (text (font-size 13.0 weight 600 wrap none
                                           color ,(lambda ()
                                                    (cond
@@ -1544,12 +1610,27 @@
            (box (width 320 direction row align center gap 12)
              ,(pressable (lambda (_) (switch-view! 'nowplaying))
                 (lambda (_h _a _f)
-                  `(box (width 42 height 42 align center justify center
-                         bg ,NUNE-ORANGE bg2 ,NUNE-MAGENTA grad-dir 1
+                  `(box (width 42 height 42 flex-shrink 0 clip #t
                          while-hover ((scale 1.06))
                          while-tap ((scale 0.94))
                          transition (,nune-spring-snappy))
-                     ,(nune-mini-eq))))
+                     ,(canvas 42 42
+                        (lambda (p w h)
+                          (let ((cid (signal-get cover-id-sig))
+                                (pl (signal-get playing-sig))
+                                (sp (signal-get spectrum-sig)))
+                            (if (> cid 0)
+                                (begin
+                                  (painter-image! p cid 0.0 0.0 w h)
+                                  (if pl (painter-quad! p 0.0 0.0 w h #x00000055 0.0)))
+                                (painter-quad! p 0.0 0.0 w h NUNE-MAGENTA 0.0))
+                            (if (or (<= cid 0) pl)
+                                (let ((b0 (if pl (max 4.0 (* 16.0 (vector-ref sp 1))) 7.0))
+                                      (b1 (if pl (max 5.0 (* 17.0 (vector-ref sp 5))) 13.0))
+                                      (b2 (if pl (max 4.0 (* 16.0 (vector-ref sp 10))) 9.0)))
+                                  (painter-quad! p 13.0 (- 30.0 b0) 3.0 b0 #xFFFFFFFF 0.0)
+                                  (painter-quad! p 19.0 (- 30.0 b1) 3.0 b1 #xFFFFFFFF 0.0)
+                                  (painter-quad! p 25.0 (- 30.0 b2) 3.0 b2 #xFFFFFFFF 0.0)))))))))
              (box (flex 1 direction column gap 2 clip #t)
                ,(pressable (lambda (_) (switch-view! 'nowplaying))
                   (lambda (h _a _f)
