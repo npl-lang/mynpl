@@ -25,7 +25,7 @@
           scene-dispatch-key! scene-dispatch-char! scene-dispatch-ime!
           scene-focus-next! scene-node-count
           scene-dirty? scene-dirty-set! scene-sync-transforms!
-          node-animate-spring! node-animate-spring-vel!
+          node-animate-spring! node-animate-spring-vel! node-animate-tween!
           node-oscillate! node-oscillate-stop!
           scene-corner-style!
           window-size-signal
@@ -122,7 +122,7 @@
 
     (define node-table (make-hash-table eq?))
     (define layout-spec-buf (make-bytevector 100 0))
-    (define scene-style-buf (make-bytevector 76 0))
+    (define scene-style-buf (make-bytevector 96 0))
     (define scene-paint-buf (make-bytevector (* 1024 1024) 0))
     (define scene-paint-dirty #t)
     (define scene-custom-dl (make-draw-list 65536))
@@ -163,6 +163,16 @@
       (if (ui-native-available?)
           (ui-scene-animate-spring-vel (node-id node) channel pos vel target
                                        stiffness damping)))
+
+    (define (node-animate-tween! node channel target duration x1 y1 x2 y2)
+      (if (ui-native-available?)
+          (begin
+            (ui-scene-animate-tween (node-id node) channel (inexact target)
+                                    (inexact duration)
+                                    (inexact x1) (inexact y1)
+                                    (inexact x2) (inexact y2))
+            (set! scene-dirty #t)
+            (set! scene-paint-dirty #t))))
 
     ;; Continuous sine motion owned by C, so it keeps running while the native
     ;; resize loop blocks Scheme (positive base/amp/freq in logical units).
@@ -221,7 +231,7 @@
     (define (layout-affecting-prop? key)
       (and (memq key '(width height min-width min-height max-width max-height
                        direction justify align align-self flex flex-grow
-                       flex-shrink flex-basis gap padding margin grid-cols
+                       flex-shrink flex-basis gap padding margin grid-cols col-span flex-wrap
                        position x y hidden text font-size weight))
            #t))
 
@@ -263,7 +273,20 @@
       (if (ui-native-available?)
           (let ((b scene-style-buf)
                 (fs (node-prop-ref node 'font-size 14.0)))
-            (bv-set-f32-le! b 0 (inexact (node-prop-ref node 'radius 0.0)))
+            (let ((rad (node-prop-ref node 'radius 0.0)))
+              (if (and (list? rad) (= (length rad) 4))
+                  (begin
+                    (bv-set-f32-le! b 0 (inexact (list-ref rad 0)))
+                    (bv-set-f32-le! b 76 (inexact (list-ref rad 1)))
+                    (bv-set-f32-le! b 80 (inexact (list-ref rad 2)))
+                    (bv-set-f32-le! b 84 (inexact (list-ref rad 3))))
+                  (let ((rv (inexact (if (number? rad) rad 0.0))))
+                    (bv-set-f32-le! b 0 rv)
+                    (bv-set-f32-le! b 76 rv)
+                    (bv-set-f32-le! b 80 rv)
+                    (bv-set-f32-le! b 84 rv))))
+            (bv-set-f32-le! b 88 (inexact (node-prop-ref node 'shadow-ox 0.0)))
+            (bv-set-f32-le! b 92 (inexact (node-prop-ref node 'shadow-oy 2.0)))
             (bv-set-f32-le! b 4 (inexact (node-prop-ref node 'border-width 0.0)))
             (bv-set-f32-le! b 8 (inexact (node-prop-ref node 'shadow-blur 0.0)))
             (bv-set-u32-le! b 12 (node-prop-ref node 'bg 0))
@@ -454,6 +477,7 @@
         ((eq? j 'end) 2)
         ((eq? j 'space-between) 3)
         ((eq? j 'space-around) 4)
+        ((eq? j 'space-evenly) 5)
         (else 0)))
 
     (define (align->bits a)
@@ -470,11 +494,15 @@
              (aln (align->bits (node-prop-ref node 'align 'stretch)))
              (aself-sym (node-prop-ref node 'align-self #f))
              (aself (if aself-sym (+ 1 (align->bits aself-sym)) 0))
-             (grid-cols (node-prop-ref node 'grid-cols 0))
-             (is-grid (if (> grid-cols 0) 1024 0))
+             (grid-cols-raw (node-prop-ref node 'grid-cols 0))
+             (col-span (node-prop-ref node 'col-span 0))
+             (is-grid (if (> grid-cols-raw 0) 1024 0))
+             (grid-cols (if (> grid-cols-raw 0) grid-cols-raw col-span))
              (is-abs (if (eq? (node-prop-ref node 'position 'relative) 'absolute) 2048 0))
              (is-hid (if (node-prop-ref node 'hidden #f) 4096 0))
-             (flags (+ dir (* just 2) (* aln 16) (* aself 128) is-grid is-abs is-hid))
+             (fw (node-prop-ref node 'flex-wrap #f))
+             (is-wrap (if (and fw (not (eq? fw 'nowrap))) 8192 0))
+             (flags (+ dir (* just 2) (* aln 16) (* aself 128) is-grid is-abs is-hid is-wrap))
              (w (node-prop-ref node 'width -1.0))
              (h (node-prop-ref node 'height -1.0))
              (min-w (node-prop-ref node 'min-width -1.0))
