@@ -642,4 +642,17 @@ int npl_ui_platform_clipboard_set(NplUiPlatformWindow *win, const char *utf8,
     }
 }
 
+extern void *objc_autoreleasePoolPush(void);
+extern void objc_autoreleasePoolPop(void *pool);
+
+void *npl_ui_platform_autorelease_push(void)
+{
+    return objc_autoreleasePoolPush();
+}
+
+void npl_ui_platform_autorelease_pop(void *pool)
+{
+    if (pool) objc_autoreleasePoolPop(pool);
+}
+
 #endif /* __APPLE__ */

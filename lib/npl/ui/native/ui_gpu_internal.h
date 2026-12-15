@@ -71,10 +71,14 @@ typedef struct {
 typedef struct {
     WGPUTexture tex;
     WGPUTextureView view;
+    WGPUBindGroup bg;
+    WGPUBuffer bg_glyph_buf;
+    size_t bg_glyph_cap;
+    uint32_t gen;
     uint32_t w, h;
 } NplUiImageGpu;
 
-#define NPL_UI_MAX_IMAGE_RESOURCES 256
+#define NPL_UI_MAX_IMAGE_RESOURCES 512
 
 struct NplUiGpuContext {
     WGPUInstance instance;

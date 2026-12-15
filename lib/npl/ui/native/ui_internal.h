@@ -218,6 +218,8 @@ int32_t npl_ui_image_create(uint32_t w, uint32_t h, const uint8_t *rgba,
 int32_t npl_ui_image_destroy(int32_t id);
 int npl_ui_image_get(int32_t id, uint32_t *w, uint32_t *h,
                      const uint8_t **pixels, size_t *len);
+int npl_ui_image_get_gen(int32_t id, uint32_t *w, uint32_t *h,
+                         const uint8_t **pixels, size_t *len, uint32_t *gen);
 
 /* Native window surface descriptor passed to GPU backend. */
 typedef enum {
@@ -315,6 +317,10 @@ int npl_ui_platform_clipboard_get(NplUiPlatformWindow *win, char *out_utf8,
                                   size_t cap);
 int npl_ui_platform_clipboard_set(NplUiPlatformWindow *win, const char *utf8,
                                   size_t len);
+#ifdef __APPLE__
+void *npl_ui_platform_autorelease_push(void);
+void npl_ui_platform_autorelease_pop(void *pool);
+#endif
 
 /* Generation-tagged window/headless handle table. */
 typedef struct {

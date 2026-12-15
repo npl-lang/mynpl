@@ -229,6 +229,15 @@ else()
   target_compile_options(npl_ui PRIVATE -Wall -Wextra)
 endif()
 
+# Optional sanitizer instrumentation for native debugging (OFF | address | thread | undefined).
+set(NPL_UI_SANITIZER "OFF" CACHE STRING "Enable Clang/GCC sanitizer for libnpl_ui (OFF, address, thread, undefined)")
+set_property(CACHE NPL_UI_SANITIZER PROPERTY STRINGS OFF address thread undefined)
+if(NPL_UI_SANITIZER AND NOT NPL_UI_SANITIZER STREQUAL "OFF" AND NOT MSVC)
+  message(STATUS "npl_ui: enabling sanitizer=${NPL_UI_SANITIZER}")
+  target_compile_options(npl_ui PRIVATE "-fsanitize=${NPL_UI_SANITIZER}" -fno-omit-frame-pointer -g)
+  target_link_options(npl_ui PRIVATE "-fsanitize=${NPL_UI_SANITIZER}")
+endif()
+
 # Copy wgpu_native shared library beside libnpl_ui so $ORIGIN/@loader_path finds it.
 get_filename_component(_wgpu_rt_name "${_npl_wgpu_runtime}" NAME)
 add_custom_command(TARGET npl_ui POST_BUILD
