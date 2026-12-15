@@ -304,11 +304,11 @@
          ;; Album detail view state: (list album-id album-name artist-id artist-name cover-url)
          (active-album-sig  (make-signal (list 0 "叶惠美" 0 "周杰伦" "")))
          (album-tracks-sig  (make-signal init-tracks))
-         (album-cover-sig   (make-signal -1))
          (album-loading-sig (make-signal #f))
          ;; Playback & audio state
          (playing-sig      (make-signal #f))
          (pos-sec-sig      (make-signal 48.0))
+         (pos-sec-int-sig  (make-signal 48))
          (dur-sec-sig      (make-signal 269.0))
          (vol-sig          (make-signal 0.85))
          (shuffle-sig      (make-signal #f))
@@ -325,7 +325,6 @@
                                (62.0 . "为你翘课的那一天 花落的那一天")
                                (76.0 . "教室的那一间 我怎么看不见")
                                (90.0 . "消失的下雨天 我好想再淋一遍"))))
-         (cover-id-sig     (make-signal -1))
          (spectrum-sig     (make-signal (vector 0.25 0.45 0.72 0.85 0.62 0.78 0.90 0.55
                                                 0.68 0.82 0.60 0.48 0.74 0.52 0.35 0.22)))
          (search-buf       (make-text-buffer "" #f))
@@ -335,6 +334,74 @@
          (album-seq        0)
          (status-bv        (make-bytevector 92 0))
          (pivot-dir-sig    (make-signal 1.0)))
+
+    ;; Shared reactive cover-art cache (url -> signal of decoded GPU image ID)
+    ;; Unified 260px resolution shared across grids, album detail, and now playing
+    ;; so switching views reuses the already-decoded GPU texture with zero reload.
+    ;; Bounded to 128 entries with LRU eviction via ui-image-destroy.
+    (define cover-cache '())
+    (define cover-cache-max 128)
+    (define empty-cover-sig (make-signal -1))
+
+    (define (cover-cache-touch! url)
+      (let loop ((xs cover-cache) (prev '()))
+        (cond
+          ((null? xs) #f)
+          ((string=? (caar xs) url)
+           (let ((entry (car xs)))
+             (set! cover-cache (cons entry (append (reverse prev) (cdr xs))))
+             entry))
+          (else (loop (cdr xs) (cons (car xs) prev))))))
+
+    (define (cover-cache-evict-if-needed!)
+      (if (> (length cover-cache) cover-cache-max)
+          (let* ((keep-u1 (ncm-track-cover-url (untrack (lambda () (signal-get current-track-sig)))))
+                 (keep-u2 (list-ref (untrack (lambda () (signal-get active-album-sig))) 4))
+                 (rev (reverse cover-cache)))
+            (let loop ((xs rev) (kept '()) (evicted? #f))
+              (cond
+                ((null? xs)
+                 (set! cover-cache kept))
+                ((and (not evicted?)
+                      (not (string=? (caar xs) keep-u1))
+                      (not (string=? (caar xs) keep-u2)))
+                 (let ((cid (untrack (lambda () (signal-get (cdar xs))))))
+                   (if (> cid 0) (ui-image-destroy cid)))
+                 (loop (cdr xs) kept #t))
+                (else
+                 (loop (cdr xs) (cons (car xs) kept) evicted?)))))))
+
+    (define (get-cover-sig url)
+      (if (or (not (string? url)) (= (string-length url) 0))
+          empty-cover-sig
+          (let ((hit (cover-cache-touch! url)))
+            (if hit
+                (cdr hit)
+                (let ((sig (make-signal -1)))
+                  (set! cover-cache (cons (cons url sig) cover-cache))
+                  (cover-cache-evict-if-needed!)
+                  (if (and live-fetch? (ui-media-available?))
+                      (ui-spawn-async
+                        (lambda ()
+                          (let ((cid (ncm-fetch-cover-image url 260)))
+                            (if (> cid 0)
+                                (ui-enqueue-main!
+                                  (lambda ()
+                                    (if (assoc url cover-cache)
+                                        (signal-set! sig cid)
+                                        (ui-image-destroy cid)))))))
+                        #f))
+                  sig)))))
+
+    (define cover-id-sig
+      (make-computed
+        (lambda ()
+          (signal-get (get-cover-sig (ncm-track-cover-url (signal-get current-track-sig)))))))
+
+    (define album-cover-sig
+      (make-computed
+        (lambda ()
+          (signal-get (get-cover-sig (list-ref (signal-get active-album-sig) 4))))))
 
     (define (pivot-rank sym)
       (cond ((eq? sym 'quickplay) 0)
@@ -454,14 +521,13 @@
                 (signal-set! current-idx-sig safe-idx)
                 (signal-set! current-track-sig tr)
                 (signal-set! pos-sec-sig 0.0)
+                (signal-set! pos-sec-int-sig 0)
                 (signal-set! dur-sec-sig (/ (inexact (max 1000 (ncm-track-duration-ms tr))) 1000.0))
-                (signal-set! cover-id-sig -1)
                 (signal-set! status-sig (string-append "Loading " (ncm-track-title tr) "..."))
                 (ui-spawn-async
                   (lambda ()
                     (let ((url (ncm-song-url tid))
-                          (lrc (ncm-lyrics tid))
-                          (cid (ncm-fetch-cover-image (ncm-track-cover-url tr) 300)))
+                          (lrc (ncm-lyrics tid)))
                       (ui-enqueue-main!
                         (lambda ()
                           ;; Discard stale result if user already switched to another track!
@@ -471,7 +537,6 @@
                                     (signal-set! lyrics-sig lrc)
                                     (signal-set! lyrics-sig
                                       (list (cons 0.0 (string-append (ncm-track-title tr) " — 暂无同步歌词")))))
-                                (if (> cid 0) (signal-set! cover-id-sig cid))
                                 (if (ui-media-available?)
                                     (if (and (string? url) (> (string-length url) 8))
                                         (begin
@@ -575,35 +640,41 @@
                                       (not (memv tid seen)))
                                  (loop (cdr xs) (cons tid seen) (cons tr acc))
                                  (loop (cdr xs) seen acc)))))))
-              (signal-set! active-album-sig (list album-id album-name artist-id artist-name cover-url))
-              (signal-set! album-tracks-sig local-matches)
-              (signal-set! album-cover-sig -1)
-              (signal-set! album-loading-sig #t)
-              (signal-set! status-sig (string-append "Loading album: " album-name "..."))
-              (switch-view! 'album)
-              (if live-fetch?
-                  (ui-spawn-async
-                    (lambda ()
-                      (let* ((ts (ncm-album-tracks album-id album-name artist-name))
-                             (best-cover (if (> (string-length cover-url) 0)
-                                             cover-url
-                                             (if (pair? ts) (ncm-track-cover-url (car ts)) "")))
-                             (cid (ncm-fetch-cover-image best-cover 260)))
-                        (ui-enqueue-main!
-                          (lambda ()
-                            (if (= my-seq album-seq)
-                                (begin
-                                  (signal-set! album-loading-sig #f)
-                                  (if (> cid 0) (signal-set! album-cover-sig cid))
-                                  (if (pair? ts)
-                                      (begin
-                                        (signal-set! album-tracks-sig ts)
+              (let ((init-cover (if (> (string-length cover-url) 0)
+                                    cover-url
+                                    (if (pair? local-matches)
+                                        (ncm-track-cover-url (car local-matches))
+                                        ""))))
+                (signal-set! active-album-sig (list album-id album-name artist-id artist-name init-cover))
+                (signal-set! album-tracks-sig local-matches)
+                (signal-set! album-loading-sig #t)
+                (signal-set! status-sig (string-append "Loading album: " album-name "..."))
+                (switch-view! 'album)
+                (if live-fetch?
+                    (ui-spawn-async
+                      (lambda ()
+                        (let* ((ts (ncm-album-tracks album-id album-name artist-name))
+                               (best-cover (if (> (string-length init-cover) 0)
+                                               init-cover
+                                               (if (pair? ts) (ncm-track-cover-url (car ts)) ""))))
+                          (ui-enqueue-main!
+                            (lambda ()
+                              (if (= my-seq album-seq)
+                                  (begin
+                                    (signal-set! album-loading-sig #f)
+                                    (if (and (= (string-length init-cover) 0)
+                                             (> (string-length best-cover) 0))
+                                        (signal-set! active-album-sig
+                                          (list album-id album-name artist-id artist-name best-cover)))
+                                    (if (pair? ts)
+                                        (begin
+                                          (signal-set! album-tracks-sig ts)
+                                          (signal-set! status-sig
+                                            (string-append album-name " · " (number->string (length ts)) " tracks")))
                                         (signal-set! status-sig
-                                          (string-append album-name " · " (number->string (length ts)) " tracks")))
-                                      (signal-set! status-sig
-                                        (string-append album-name " · local catalog")))))))))
-                    #f)
-                  (signal-set! album-loading-sig #f))))))
+                                          (string-append album-name " · local catalog")))))))))
+                      #f)
+                    (signal-set! album-loading-sig #f)))))))
 
     (define (load-chart! chart-id label)
       (signal-set! chart-name-sig label)
@@ -700,26 +771,6 @@
                   (painter-text! p (artist-fn) 16.0 (- h 24.0)
                                  12.0 #xFFFFFFCC (- w 28.0))))))))
 
-    ;; Shared reactive cover-art cache (url -> signal of decoded GPU image ID)
-    (define cover-cache '())
-    (define (get-cover-sig url)
-      (if (or (not (string? url)) (= (string-length url) 0))
-          (make-signal -1)
-          (let ((hit (assoc url cover-cache)))
-            (if hit
-                (cdr hit)
-                (let ((sig (make-signal -1)))
-                  (set! cover-cache (cons (cons url sig) cover-cache))
-                  (if (and live-fetch? (ui-media-available?))
-                      (ui-spawn-async
-                        (lambda ()
-                          (let ((cid (ncm-fetch-cover-image url 180)))
-                            (if (> cid 0)
-                                (ui-enqueue-main!
-                                  (lambda () (signal-set! sig cid))))))
-                        #f))
-                  sig)))))
-
     ;; Compact square thumbnail backed by the shared cover cache
     (define (nune-thumb-tile size cov-url label)
       (let ((cov-sig (get-cover-sig cov-url))
@@ -762,7 +813,6 @@
           (lambda (_) (open-album! al-id al-name ar-id ar-name cov-url))
           (lambda (_h _a _f)
             `(box (width ,tile-size height ,tile-size flex-shrink 0 clip #t
-                   ,@(nune-enter 0.0 10.0 0.94 nune-spring-snappy)
                    while-hover ((scale 1.04) (translate-y -3.0))
                    while-tap ((scale 0.95)))
                ,(canvas tile-size tile-size
@@ -790,7 +840,6 @@
             `(box (width 208 height 84 flex-shrink 0 padding 12 direction row align center gap 12 clip #t
                    bg ,(lambda () (if (signal-get h) (ncol dark-sig 'hover) (ncol dark-sig 'surface)))
                    border-width 1.0 border-color ,(lambda () (ncol dark-sig 'border))
-                   ,@(nune-enter 0.0 10.0 0.96 nune-spring-snappy)
                    while-hover ((scale 1.03) (translate-y -2.0))
                    while-tap ((scale 0.96)))
                ,(nune-thumb-tile 48 cov-url ar-name)
@@ -1582,27 +1631,34 @@
       `(box (height 78 flex-shrink 0 direction column
              bg ,(lambda () (ncol dark-sig 'bar-bg))
              border-width 1.0 border-color ,(lambda () (ncol dark-sig 'border)))
-         ;; Full-width Orangenta Interactive Scrub Bar
-         ,(pressable
-            (lambda (ev)
-              (let* ((mx (cadr ev))
-                     (ws (untrack (lambda () (signal-get window-size-signal))))
+         ;; Full-width Orangenta Interactive Scrub Bar (paint-only canvas: zero layout churn at 20Hz)
+         ,(let ((scrub-dragging #f))
+            (define (seek-from-x x)
+              (let* ((ws (untrack (lambda () (signal-get window-size-signal))))
                      (win-w (let ((w (vector-ref ws 0))) (if (> w 0.0) w 1120.0)))
-                     (ratio (max 0.0 (min 1.0 (/ mx win-w))))
+                     (ratio (max 0.0 (min 1.0 (/ x win-w))))
                      (dur (untrack (lambda () (signal-get dur-sec-sig))))
                      (target (* ratio dur)))
                 (signal-set! pos-sec-sig target)
+                (signal-set! pos-sec-int-sig (exact (floor target)))
                 (if (> audio-handle 0) (ui-audio-seek audio-handle target))))
-            (lambda (_h _a _f)
-              `(box (height 4 bg ,(lambda () (ncol dark-sig 'surface-hi)))
-                 (box (height 4
-                       width ,(lambda ()
-                                (let* ((ws (signal-get window-size-signal))
-                                       (win-w (let ((w (vector-ref ws 0))) (if (> w 0.0) w 1120.0)))
-                                       (dur (max 1.0 (signal-get dur-sec-sig)))
-                                       (pos (signal-get pos-sec-sig)))
-                                  (* win-w (max 0.0 (min 1.0 (/ pos dur))))))
-                       bg ,NUNE-ORANGE bg2 ,NUNE-MAGENTA grad-dir 1)))))
+            (canvas -1.0 6.0
+              (lambda (p cw _ch)
+                (let* ((w (if (> cw 0.0) cw 1180.0))
+                       (dur (max 1.0 (signal-get dur-sec-sig)))
+                       (pos (signal-get pos-sec-sig))
+                       (fill-w (* w (max 0.0 (min 1.0 (/ pos dur))))))
+                  (painter-quad! p 0.0 0.0 w 4.0 (ncol dark-sig 'surface-hi) 0.0)
+                  (if (> fill-w 0.5)
+                      (painter-quad! p 0.0 0.0 fill-w 4.0 NUNE-MAGENTA 0.0))))
+              'cursor 'pointer
+              'on-pointer-down (lambda (x _y _btn)
+                                 (set! scrub-dragging #t)
+                                 (seek-from-x x))
+              'on-pointer-move (lambda (x _y)
+                                 (if scrub-dragging (seek-from-x x)))
+              'on-pointer-up (lambda (_x _y _btn)
+                               (set! scrub-dragging #f))))
 
          ;; Main Transport Row
          (box (flex 1 direction row align center justify space-between padding (0 28))
@@ -1733,12 +1789,13 @@
 
            ;; Right: Timecode + Mute Toggle + Draggable Volume Slider
            (box (width 268 direction row align center justify end gap 10)
-             (text (font-size 12.0 weight 500 wrap none
-                    color ,(lambda () (ncol dark-sig 'muted)))
-                   ,(lambda ()
-                      (string-append (format-sec (signal-get pos-sec-sig))
-                                     " / "
-                                     (format-sec (signal-get dur-sec-sig)))))
+             (box (width 82 flex-shrink 0 direction row justify end clip #t)
+               (text (font-size 12.0 weight 500 wrap none
+                      color ,(lambda () (ncol dark-sig 'muted)))
+                     ,(lambda ()
+                        (string-append (format-sec (inexact (signal-get pos-sec-int-sig)))
+                                       " / "
+                                       (format-sec (signal-get dur-sec-sig))))))
              ,(let ((last-vol 0.85))
                 (pressable
                   (lambda (_)
@@ -1818,15 +1875,20 @@
                               (pos (bv-ref-f32-le status-bv 8))
                               (dur (bv-ref-f32-le status-bv 12))
                               (spec (make-vector 16 0.0)))
-                          (signal-set! playing-sig pl)
-                          (signal-set! pos-sec-sig pos)
-                          (if (> dur 1.0) (signal-set! dur-sec-sig dur))
                           (let sloop ((i 0))
                             (if (< i 16)
                                 (begin
                                   (vector-set! spec i (bv-ref-f32-le status-bv (+ 20 (* i 4))))
                                   (sloop (+ i 1)))))
-                          (signal-set! spectrum-sig spec)
+                          (batch
+                            (lambda ()
+                              (signal-set! playing-sig pl)
+                              (signal-set! pos-sec-sig pos)
+                              (let ((pi (exact (floor (max 0.0 pos)))))
+                                (if (not (= pi (untrack (lambda () (signal-get pos-sec-int-sig)))))
+                                    (signal-set! pos-sec-int-sig pi)))
+                              (if (> dur 1.0) (signal-set! dur-sec-sig dur))
+                              (signal-set! spectrum-sig spec)))
                           (if ended
                               (let ((rep (untrack (lambda () (signal-get repeat-sig)))))
                                 (cond
