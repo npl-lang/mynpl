@@ -742,14 +742,20 @@ static void collect_portals(int32_t id, int *count)
     for (i = 0; i < n->child_count; i++) collect_portals(n->children[i], count);
 }
 
+static uint8_t g_glyph_scratch[32u * 2048u];
+
 static void paint_node(int32_t id, float ox, float oy, float inherited,
-                       float scale, uint8_t *glyph_scratch, size_t glyph_cap,
+                       float scale, float clip_x0, float clip_y0,
+                       float clip_x1, float clip_y1,
+                       uint8_t *glyph_scratch, size_t glyph_cap,
                        SceneWriter *w)
 {
     NplUiSceneNode *n = scene_node(id);
-    float op, x, y, cx, cy;
+    float op, x, y, nw, nh, cx, cy;
+    float pad, bx0, by0, bx1, by1;
+    float c_x0, c_y0, c_x1, c_y1;
     int32_t i;
-    int clip;
+    int clip, self_vis;
     if (!n) return;
     if (n->spec.flags & (1u << 12)) return; /* hidden */
     if (n->kind == 2) return;               /* portals handled separately */
@@ -757,69 +763,98 @@ static void paint_node(int32_t id, float ox, float oy, float inherited,
     if (op <= 0.0f) return;
     x = n->rect.x + ox + n->tx;
     y = n->rect.y + oy + n->ty;
+    nw = n->rect.w * n->sx;
+    nh = n->rect.h * n->sy;
     clip = n->clip || n->kind == 3;
+
+    pad = n->style.shadow_blur * 2.0f
+        + fabsf(n->style.shadow_ox) + fabsf(n->style.shadow_oy)
+        + n->style.border_w;
+    bx0 = x - pad;
+    by0 = y - pad;
+    bx1 = x + nw + pad;
+    by1 = y + nh + pad;
+    self_vis = !(bx1 <= clip_x0 || bx0 >= clip_x1 ||
+                 by1 <= clip_y0 || by0 >= clip_y1);
+
     if (clip) {
+        c_x0 = x > clip_x0 ? x : clip_x0;
+        c_y0 = y > clip_y0 ? y : clip_y0;
+        c_x1 = (x + nw) < clip_x1 ? (x + nw) : clip_x1;
+        c_y1 = (y + nh) < clip_y1 ? (y + nh) : clip_y1;
+        if (!self_vis && (c_x1 <= c_x0 || c_y1 <= c_y0)) {
+            return;
+        }
         writer_u32(w, NPL_UI_CMD_PUSH_CLIP);
         writer_f32(w, x); writer_f32(w, y);
-        writer_f32(w, n->rect.w * n->sx);
-        writer_f32(w, n->rect.h * n->sy);
+        writer_f32(w, nw);
+        writer_f32(w, nh);
+    } else {
+        c_x0 = clip_x0; c_y0 = clip_y0; c_x1 = clip_x1; c_y1 = clip_y1;
     }
-    if (n->style.bg || n->style.border_w > 0.0f || n->style.shadow_blur > 0.0f) {
-        emit_quad(w, x, y, n->rect.w * n->sx, n->rect.h * n->sy,
-                  n->style.radius, n->style.r1, n->style.r2, n->style.r3,
-                  n->style.bg, n->style.bg2,
-                  n->style.border, n->style.border_w, n->style.shadow,
-                  n->style.shadow_blur, n->style.shadow_ox, n->style.shadow_oy,
-                  op, n->style.corner_style);
-    }
-    if (n->style.glass > 0) {
-        emit_glass(w, x, y, n->rect.w * n->sx, n->rect.h * n->sy,
-                   n->style.radius, n->style.r1, n->style.r2, n->style.r3,
-                   n->style.glass_edge,
-                   n->style.glass_strength, n->style.glass_dispersion,
-                   n->style.glass_tint, n->style.glass_rim, op,
-                   n->style.corner_style);
-    }
-    if (n->kind == 1 && n->text_len > 0 && glyph_scratch) {
-        float maxw = n->rect.w;
-        uint8_t *glyphs = glyph_scratch;
-        uint32_t count = 0;
-        if (n->style.wrap >= 2 && n->parent > 0) {
-            NplUiSceneNode *p = scene_node(n->parent);
-            if (p) {
-                float right = p->rect.x + p->rect.w;
-                maxw = right > n->rect.x ? right - n->rect.x : n->rect.w;
+
+    if (self_vis) {
+        if (n->style.bg || n->style.border_w > 0.0f || n->style.shadow_blur > 0.0f) {
+            emit_quad(w, x, y, nw, nh,
+                      n->style.radius, n->style.r1, n->style.r2, n->style.r3,
+                      n->style.bg, n->style.bg2,
+                      n->style.border, n->style.border_w, n->style.shadow,
+                      n->style.shadow_blur, n->style.shadow_ox, n->style.shadow_oy,
+                      op, n->style.corner_style);
+        }
+        if (n->style.glass > 0) {
+            emit_glass(w, x, y, nw, nh,
+                       n->style.radius, n->style.r1, n->style.r2, n->style.r3,
+                       n->style.glass_edge,
+                       n->style.glass_strength, n->style.glass_dispersion,
+                       n->style.glass_tint, n->style.glass_rim, op,
+                       n->style.corner_style);
+        }
+        if (n->kind == 1 && n->text_len > 0 && glyph_scratch) {
+            float maxw = n->rect.w;
+            uint8_t *glyphs = glyph_scratch;
+            uint32_t count = 0;
+            if (n->style.wrap >= 2 && n->parent > 0) {
+                NplUiSceneNode *p = scene_node(n->parent);
+                if (p) {
+                    float right = p->rect.x + p->rect.w;
+                    maxw = right > n->rect.x ? right - n->rect.x : n->rect.w;
+                }
+            }
+            if (npl_ui_text_shape_utf8(n->text, (size_t)n->text_len,
+                                       n->style.font_size, n->style.weight,
+                                       maxw, scale, n->style.wrap,
+                                       n->style.family,
+                                       glyphs, glyph_cap, &count) >= 0) {
+                uint32_t g;
+                for (g = 0; g < count; g++) {
+                    float *r = (float *)(glyphs + (size_t)g * 32);
+                    NplUiGlyphWire gw;
+                    memset(&gw, 0, sizeof(gw));
+                    gw.x = x + r[0] * n->sx;
+                    gw.y = y + r[1] * n->sy;
+                    gw.w = r[2] * n->sx;
+                    gw.h = r[3] * n->sy;
+                    gw.u0 = r[4]; gw.v0 = r[5]; gw.u1 = r[6]; gw.v1 = r[7];
+                    gw.color_rgba = alpha_mul(n->style.color, op);
+                    writer_u32(w, NPL_UI_CMD_GLYPH);
+                    writer_bytes(w, &gw, sizeof(gw));
+                }
             }
         }
-        if (npl_ui_text_shape_utf8(n->text, (size_t)n->text_len,
-                                   n->style.font_size, n->style.weight,
-                                   maxw, scale, n->style.wrap,
-                                   n->style.family,
-                                   glyphs, glyph_cap, &count) >= 0) {
-            uint32_t g;
-            for (g = 0; g < count; g++) {
-                float *r = (float *)(glyphs + (size_t)g * 32);
-                NplUiGlyphWire gw;
-                memset(&gw, 0, sizeof(gw));
-                gw.x = x + r[0] * n->sx;
-                gw.y = y + r[1] * n->sy;
-                gw.w = r[2] * n->sx;
-                gw.h = r[3] * n->sy;
-                gw.u0 = r[4]; gw.v0 = r[5]; gw.u1 = r[6]; gw.v1 = r[7];
-                gw.color_rgba = alpha_mul(n->style.color, op);
-                writer_u32(w, NPL_UI_CMD_GLYPH);
-                writer_bytes(w, &gw, sizeof(gw));
-            }
+        if (n->custom_len > 0 && n->custom) {
+            writer_bytes(w, n->custom, (size_t)n->custom_len);
         }
     }
-    if (n->custom_len > 0 && n->custom) {
-        writer_bytes(w, n->custom, (size_t)n->custom_len);
-    }
-    cx = ox - n->scroll_x + n->tx;
-    cy = oy - n->scroll_y + n->ty;
-    for (i = 0; i < n->child_count; i++) {
-        paint_node(n->children[i], cx, cy, op, scale,
-                   glyph_scratch, glyph_cap, w);
+
+    if (!clip || (c_x1 > c_x0 && c_y1 > c_y0)) {
+        cx = ox - n->scroll_x + n->tx;
+        cy = oy - n->scroll_y + n->ty;
+        for (i = 0; i < n->child_count; i++) {
+            paint_node(n->children[i], cx, cy, op, scale,
+                       c_x0, c_y0, c_x1, c_y1,
+                       glyph_scratch, glyph_cap, w);
+        }
     }
     if (clip) writer_u32(w, NPL_UI_CMD_POP_CLIP);
 }
@@ -828,22 +863,30 @@ int npl_ui_scene_paint(int32_t root, float r, float g, float b, float scale,
                        uint8_t *out, size_t cap)
 {
     SceneWriter w;
-    uint8_t *glyph_scratch;
+    NplUiSceneNode *rn;
+    float vx0, vy0, vx1, vy1;
     int portal_count = 0;
     int i;
-    if (!scene_node(root) || !out) return -1;
+    rn = scene_node(root);
+    if (!rn || !out) return -1;
     if (!(scale > 0.0f)) scale = 1.0f;
     g_last_clear_r = r;
     g_last_clear_g = g;
     g_last_clear_b = b;
     w.buf = out; w.len = 0; w.cap = cap; w.failed = 0;
-    glyph_scratch = (uint8_t *)malloc(32u * 2048u);
-    if (!glyph_scratch) return -1;
+    if (rn->rect.w > 0.0f && rn->rect.h > 0.0f) {
+        vx0 = rn->rect.x;
+        vy0 = rn->rect.y;
+        vx1 = rn->rect.x + rn->rect.w;
+        vy1 = rn->rect.y + rn->rect.h;
+    } else {
+        vx0 = -1e9f; vy0 = -1e9f; vx1 = 1e9f; vy1 = 1e9f;
+    }
     writer_u32(&w, NPL_UI_CMD_CLEAR);
     writer_f32(&w, r); writer_f32(&w, g); writer_f32(&w, b);
     writer_f32(&w, 1.0f);
-    paint_node(root, 0.0f, 0.0f, 1.0f, scale, glyph_scratch,
-               32u * 2048u, &w);
+    paint_node(root, 0.0f, 0.0f, 1.0f, scale, vx0, vy0, vx1, vy1,
+               g_glyph_scratch, sizeof(g_glyph_scratch), &w);
     collect_portals(root, &portal_count);
     for (i = portal_count - 1; i >= 0; i--) {
         /* paint_node skips portal nodes in the normal traversal; the overlay
@@ -853,10 +896,10 @@ int npl_ui_scene_paint(int32_t root, float r, float g, float b, float scale,
         if (!p || (p->spec.flags & (1u << 12))) continue;
         for (k = 0; k < p->child_count; k++) {
             paint_node(p->children[k], p->tx, p->ty, p->opacity, scale,
-                       glyph_scratch, 32u * 2048u, &w);
+                       vx0, vy0, vx1, vy1,
+                       g_glyph_scratch, sizeof(g_glyph_scratch), &w);
         }
     }
-    free(glyph_scratch);
     return w.failed ? -1 : (int)w.len;
 }
 
@@ -955,9 +998,15 @@ void npl_ui_scene_live_resize_cb(void *userdata, int phys_w, int phys_h,
         }
     }
     if (n >= 0 && slot->backend && slot->gpu) {
+#ifdef __APPLE__
+        void *arp = npl_ui_platform_autorelease_push();
+#endif
         npl_ui_text_sync_atlas(slot->gpu, slot->backend);
         slot->backend->submit_frame(slot->gpu, g_live_draw, (size_t)n,
                                     lw, lh, scale);
+#ifdef __APPLE__
+        npl_ui_platform_autorelease_pop(arp);
+#endif
     }
     npl_ui_text_frame_end();
     npl_ui_slot_release(slot);

@@ -266,14 +266,14 @@ int32_t npl_ui_video_encoder_close(int32_t handle)
 typedef struct {
     int in_use;
     char url[1024];
-    volatile int playing;
-    volatile int stop_req;
-    volatile int ended;
-    volatile int seek_pending;
-    volatile double seek_target;
-    volatile double position_sec;
-    volatile double duration_sec;
-    volatile float volume;
+    int playing;
+    int stop_req;
+    int ended;
+    int seek_pending;
+    double seek_target;
+    double position_sec;
+    double duration_sec;
+    float volume;
     float spectrum[UI_MEDIA_SPECTRUM_BANDS];
 #if defined(_WIN32)
     HANDLE thread;
@@ -303,6 +303,55 @@ static void player_unlock(NplUiAudioPlayer *p)
 #else
     pthread_mutex_unlock(&p->lock);
 #endif
+}
+
+static int player_is_stopped(NplUiAudioPlayer *p)
+{
+    int v;
+    player_lock(p);
+    v = p->stop_req;
+    player_unlock(p);
+    return v;
+}
+
+static void player_get_flags(NplUiAudioPlayer *p, int *stop_req, int *playing, int *seek_pending)
+{
+    player_lock(p);
+    if (stop_req) *stop_req = p->stop_req;
+    if (playing) *playing = p->playing;
+    if (seek_pending) *seek_pending = p->seek_pending;
+    player_unlock(p);
+}
+
+static int player_take_seek(NplUiAudioPlayer *p, double *target)
+{
+    int pending;
+    player_lock(p);
+    pending = p->seek_pending;
+    if (pending) {
+        *target = p->seek_target;
+        p->seek_pending = 0;
+        p->ended = 0;
+    }
+    player_unlock(p);
+    return pending;
+}
+
+static void player_mark_ended(NplUiAudioPlayer *p)
+{
+    player_lock(p);
+    p->ended = 1;
+    p->playing = 0;
+    player_unlock(p);
+}
+
+static float player_get_volume(NplUiAudioPlayer *p)
+{
+    float v;
+    player_lock(p);
+    v = p->volume;
+    player_unlock(p);
+    return v;
 }
 
 static void player_sleep_ms(int ms)
@@ -421,15 +470,15 @@ static int mac_aq_open(MacAudioQueueSink *sink, int sample_rate)
 }
 
 static void mac_aq_write(MacAudioQueueSink *sink, const int16_t *pcm,
-                         int frames, volatile int *stop_req)
+                         int frames, NplUiAudioPlayer *player)
 {
     const uint8_t *src = (const uint8_t *)pcm;
     size_t remaining = (size_t)frames * 4u;
     if (!sink->queue) return;
-    while (remaining > 0 && !(*stop_req)) {
+    while (remaining > 0 && !player_is_stopped(player)) {
         int idx = -1;
         pthread_mutex_lock(&sink->mtx);
-        while (sink->free_count == 0 && !(*stop_req)) {
+        while (sink->free_count == 0 && !player_is_stopped(player)) {
             struct timespec ts;
             clock_gettime(CLOCK_REALTIME, &ts);
             ts.tv_nsec += 20000000L;
@@ -439,7 +488,7 @@ static void mac_aq_write(MacAudioQueueSink *sink, const int16_t *pcm,
             }
             pthread_cond_timedwait(&sink->cv, &sink->mtx, &ts);
         }
-        if (*stop_req) {
+        if (player_is_stopped(player)) {
             pthread_mutex_unlock(&sink->mtx);
             break;
         }
@@ -473,7 +522,7 @@ static void mac_aq_close(MacAudioQueueSink *sink)
 static int audio_interrupt_cb(void *opaque)
 {
     NplUiAudioPlayer *p = (NplUiAudioPlayer *)opaque;
-    return p && p->stop_req ? 1 : 0;
+    return p && player_is_stopped(p) ? 1 : 0;
 }
 
 #if defined(_WIN32)
@@ -511,8 +560,7 @@ static void *audio_player_thread(void *arg)
     fmt = avformat_alloc_context();
     if (!fmt) {
         av_dict_free(&opts);
-        p->ended = 1;
-        p->playing = 0;
+        player_mark_ended(p);
         goto cleanup;
     }
     fmt->interrupt_callback.callback = audio_interrupt_cb;
@@ -521,39 +569,39 @@ static void *audio_player_thread(void *arg)
     if (avformat_open_input(&fmt, p->url, NULL, &opts) < 0) {
         av_dict_free(&opts);
         fmt = NULL;
-        p->ended = 1;
-        p->playing = 0;
+        player_mark_ended(p);
         goto cleanup;
     }
     av_dict_free(&opts);
 
     /* Reject HTML error pages misdetected as mp3 (probe_score <= 1). */
     if (fmt->probe_score <= 1 || avformat_find_stream_info(fmt, NULL) < 0) {
-        p->ended = 1;
-        p->playing = 0;
+        player_mark_ended(p);
         goto cleanup;
     }
 
     stream_idx = av_find_best_stream(fmt, AVMEDIA_TYPE_AUDIO, -1, -1, &codec, 0);
     if (stream_idx < 0 || !codec) {
-        p->ended = 1;
-        p->playing = 0;
+        player_mark_ended(p);
         goto cleanup;
     }
 
     if (fmt->duration > 0) {
+        player_lock(p);
         p->duration_sec = (double)fmt->duration / (double)AV_TIME_BASE;
+        player_unlock(p);
     } else if (fmt->streams[stream_idx]->duration > 0) {
+        player_lock(p);
         p->duration_sec = (double)fmt->streams[stream_idx]->duration *
                           av_q2d(fmt->streams[stream_idx]->time_base);
+        player_unlock(p);
     }
 
     dec = avcodec_alloc_context3(codec);
     if (!dec ||
         avcodec_parameters_to_context(dec, fmt->streams[stream_idx]->codecpar) < 0 ||
         avcodec_open2(dec, codec, NULL) < 0) {
-        p->ended = 1;
-        p->playing = 0;
+        player_mark_ended(p);
         goto cleanup;
     }
 
@@ -568,8 +616,7 @@ static void *audio_player_thread(void *arg)
                                 &in_layout, dec->sample_fmt, dec->sample_rate,
                                 0, NULL) < 0 ||
             swr_init(swr) < 0) {
-            p->ended = 1;
-            p->playing = 0;
+            player_mark_ended(p);
             goto cleanup;
         }
     }
@@ -582,8 +629,7 @@ static void *audio_player_thread(void *arg)
                                  out_rate, in_ch, dec->sample_fmt,
                                  dec->sample_rate, 0, NULL);
         if (!swr || swr_init(swr) < 0) {
-            p->ended = 1;
-            p->playing = 0;
+            player_mark_ended(p);
             goto cleanup;
         }
     }
@@ -606,27 +652,30 @@ static void *audio_player_thread(void *arg)
 
     pkt = av_packet_alloc();
     frame = av_frame_alloc();
-    if (!pkt || !frame) { p->ended = 1; p->playing = 0; goto cleanup; }
+    if (!pkt || !frame) { player_mark_ended(p); goto cleanup; }
 
-    while (!p->stop_req) {
-        if (p->seek_pending) {
-            double target = p->seek_target;
-            int64_t ts = (int64_t)(target * (double)AV_TIME_BASE);
+    while (!player_is_stopped(p)) {
+        double seek_target = 0.0;
+        int stop_flag = 0, play_flag = 0, seek_flag = 0;
+        if (player_take_seek(p, &seek_target)) {
+            int64_t ts = (int64_t)(seek_target * (double)AV_TIME_BASE);
             av_seek_frame(fmt, -1, ts, AVSEEK_FLAG_ANY);
             avcodec_flush_buffers(dec);
-            p->position_sec = target;
-            p->seek_pending = 0;
-            p->ended = 0;
+            player_lock(p);
+            p->position_sec = seek_target;
+            player_unlock(p);
         }
-        if (!p->playing) {
+        player_get_flags(p, &stop_flag, &play_flag, &seek_flag);
+        if (!play_flag) {
 #if defined(__APPLE__)
             if (mac_aq_ok && mac_aq.queue) AudioQueuePause(mac_aq.queue);
 #endif
-            while (!p->stop_req && !p->playing && !p->seek_pending) {
+            while (!stop_flag && !play_flag && !seek_flag) {
                 player_sleep_ms(15);
+                player_get_flags(p, &stop_flag, &play_flag, &seek_flag);
             }
 #if defined(__APPLE__)
-            if (mac_aq_ok && mac_aq.queue && p->playing && !p->stop_req) {
+            if (mac_aq_ok && mac_aq.queue && play_flag && !stop_flag) {
                 AudioQueueStart(mac_aq.queue, NULL);
             }
 #endif
@@ -635,8 +684,7 @@ static void *audio_player_thread(void *arg)
         int r = av_read_frame(fmt, pkt);
         if (r < 0) {
             if (r == AVERROR_EOF) {
-                p->ended = 1;
-                p->playing = 0;
+                player_mark_ended(p);
                 player_sleep_ms(20);
                 continue;
             }
@@ -647,7 +695,7 @@ static void *audio_player_thread(void *arg)
             continue;
         }
         if (avcodec_send_packet(dec, pkt) == 0) {
-            while (!p->stop_req && avcodec_receive_frame(dec, frame) == 0) {
+            while (!player_is_stopped(p) && avcodec_receive_frame(dec, frame) == 0) {
                 int out_samples = (int)av_rescale_rnd(
                     swr_get_delay(swr, dec->sample_rate) + frame->nb_samples,
                     out_rate, dec->sample_rate, AV_ROUND_UP);
@@ -663,7 +711,7 @@ static void *audio_player_thread(void *arg)
                                             (const uint8_t **)frame->extended_data,
                                             frame->nb_samples);
                 if (converted > 0) {
-                    float vol = p->volume;
+                    float vol = player_get_volume(p);
                     int s;
                     if (vol < 0.999f) {
                         for (s = 0; s < converted * 2; s++) {
@@ -674,15 +722,17 @@ static void *audio_player_thread(void *arg)
                         }
                     }
                     update_spectrum_from_pcm(p, pcm_buf, converted);
+                    player_lock(p);
                     if (frame->pts != AV_NOPTS_VALUE) {
                         p->position_sec = (double)frame->pts *
                                           av_q2d(fmt->streams[stream_idx]->time_base);
                     } else {
                         p->position_sec += (double)converted / (double)out_rate;
                     }
+                    player_unlock(p);
 #if defined(__APPLE__)
                     if (mac_aq_ok) {
-                        mac_aq_write(&mac_aq, pcm_buf, converted, &p->stop_req);
+                        mac_aq_write(&mac_aq, pcm_buf, converted, p);
                     } else {
                         int ms = (int)((double)converted * 1000.0 / (double)out_rate);
                         if (ms > 0) player_sleep_ms(ms);
@@ -765,17 +815,25 @@ int32_t npl_ui_audio_open(const char *url)
 
 int32_t npl_ui_audio_play(int32_t handle)
 {
+    NplUiAudioPlayer *p;
     if (handle <= 0 || handle > UI_MEDIA_MAX_PLAYERS) return -1;
-    if (!g_players[handle - 1].in_use) return -1;
-    g_players[handle - 1].playing = 1;
+    p = &g_players[handle - 1];
+    if (!p->in_use) return -1;
+    player_lock(p);
+    p->playing = 1;
+    player_unlock(p);
     return 0;
 }
 
 int32_t npl_ui_audio_pause(int32_t handle)
 {
+    NplUiAudioPlayer *p;
     if (handle <= 0 || handle > UI_MEDIA_MAX_PLAYERS) return -1;
-    if (!g_players[handle - 1].in_use) return -1;
-    g_players[handle - 1].playing = 0;
+    p = &g_players[handle - 1];
+    if (!p->in_use) return -1;
+    player_lock(p);
+    p->playing = 0;
+    player_unlock(p);
     return 0;
 }
 
@@ -786,8 +844,10 @@ int32_t npl_ui_audio_seek(int32_t handle, double seconds)
     p = &g_players[handle - 1];
     if (!p->in_use) return -1;
     if (seconds < 0.0) seconds = 0.0;
+    player_lock(p);
     p->seek_target = seconds;
     p->seek_pending = 1;
+    player_unlock(p);
     return 0;
 }
 
@@ -799,7 +859,9 @@ int32_t npl_ui_audio_set_volume(int32_t handle, float vol)
     if (!p->in_use) return -1;
     if (vol < 0.0f) vol = 0.0f;
     if (vol > 1.0f) vol = 1.0f;
+    player_lock(p);
     p->volume = vol;
+    player_unlock(p);
     return 0;
 }
 
@@ -809,8 +871,10 @@ int32_t npl_ui_audio_close(int32_t handle)
     if (handle <= 0 || handle > UI_MEDIA_MAX_PLAYERS) return -1;
     p = &g_players[handle - 1];
     if (!p->in_use) return -1;
+    player_lock(p);
     p->stop_req = 1;
     p->playing = 0;
+    player_unlock(p);
     if (p->thread_started) {
 #if defined(_WIN32)
         WaitForSingleObject(p->thread, 3000);
@@ -844,20 +908,20 @@ int32_t npl_ui_audio_status(int32_t handle, uint8_t *out, size_t out_len)
     p = &g_players[handle - 1];
     if (!p->in_use) return -1;
 
+    player_lock(p);
     playing = p->playing ? 1 : 0;
     ended = p->ended ? 1 : 0;
     pos = (float)p->position_sec;
     dur = (float)p->duration_sec;
     vol = p->volume;
+    memcpy(out + 20, p->spectrum, sizeof(p->spectrum));
+    player_unlock(p);
 
     memcpy(out + 0, &playing, 4);
     memcpy(out + 4, &ended, 4);
     memcpy(out + 8, &pos, 4);
     memcpy(out + 12, &dur, 4);
     memcpy(out + 16, &vol, 4);
-    player_lock(p);
-    memcpy(out + 20, p->spectrum, sizeof(p->spectrum));
-    player_unlock(p);
     return 0;
 }
 
