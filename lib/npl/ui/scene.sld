@@ -52,10 +52,15 @@
     (define DIRTY-TRANSFORM 4)
 
     (define next-node-id 1)
+    (define free-node-ids '())
     (define (alloc-node-id)
-      (let ((id next-node-id))
-        (set! next-node-id (+ id 1))
-        id))
+      (if (pair? free-node-ids)
+          (let ((id (car free-node-ids)))
+            (set! free-node-ids (cdr free-node-ids))
+            id)
+          (let ((id next-node-id))
+            (set! next-node-id (+ id 1))
+            id)))
 
     ;; Dirty flags are the three low bits (CLEAN/LAYOUT/PAINT/TRANSFORM), so
     ;; the masks stay in 0..7.  Keep this O(1) and allocation-free; the old
@@ -342,13 +347,26 @@
             (sync-meta! child)))
       (node-mark-dirty! parent DIRTY-LAYOUT))
 
+    (define (release-subtree-scheme! node)
+      (for-each release-subtree-scheme! (node-children node))
+      (node-children-set! node '())
+      (node-parent-set! node #f)
+      (let ((id (node-id node)))
+        (hash-table-delete! node-table id)
+        (hash-table-delete! flip-rect-table id)
+        (set! free-node-ids (cons id free-node-ids))))
+
+    (define (release-subtree! node)
+      (if (ui-native-available?)
+          (ui-scene-node-destroy (node-id node)))
+      (release-subtree-scheme! node))
+
     (define (remove-child-now! parent child)
       (node-parent-set! child #f)
       (node-children-set! parent (delete child (node-children parent) eq?))
       (if (ui-native-available?)
-          (begin
-            (ui-scene-node-remove-child (node-id parent) (node-id child))
-            (ui-scene-node-destroy (node-id child))))
+          (ui-scene-node-remove-child (node-id parent) (node-id child)))
+      (release-subtree! child)
       (node-mark-dirty! parent DIRTY-LAYOUT))
 
     (define (node-remove-child! parent child)
@@ -374,16 +392,13 @@
         (for-each (lambda (c) (node-parent-set! c parent)) new-children)
         (node-children-set! parent new-children)
         (if (ui-native-available?)
-            (begin
-              (ui-scene-node-set-children (node-id parent)
-                                          (children->bv new-children))
-              (for-each
-                (lambda (c)
-                  (if (not (memq c new-children))
-                      (begin
-                        (hash-table-delete! node-table (node-id c))
-                        (ui-scene-node-destroy (node-id c)))))
-                old)))
+            (ui-scene-node-set-children (node-id parent)
+                                        (children->bv new-children)))
+        (for-each
+          (lambda (c)
+            (if (not (memq c new-children))
+                (release-subtree! c)))
+          old)
         (node-mark-dirty! parent DIRTY-LAYOUT)))
 
     ;; Custom draws bake absolute coordinates when they are rebuilt.  A scroll
@@ -680,20 +695,30 @@
                            (ro (* i 16))
                            (xo (* i 32)))
                       (if need-layout?
-                          (begin
-                            (node-rect-x-set! node (bv-ref-f32-le rbuf ro))
-                            (node-rect-y-set! node (bv-ref-f32-le rbuf (+ ro 4)))
-                            (node-rect-w-set! node (bv-ref-f32-le rbuf (+ ro 8)))
-                            (node-rect-h-set! node (bv-ref-f32-le rbuf (+ ro 12)))
-                            ;; Rect/size changes invalidate cached custom
-                            ;; draws (canvas, scrollbars, carets).  Set the
-                            ;; global paint flag too: node-dirty-set! alone
-                            ;; does not make native-paint! rebuild them.
-                            (set! scene-paint-dirty #t)
-                            (node-dirty-set! node
-                              (bit-or DIRTY-PAINT
-                                      (bit-and (node-dirty node)
-                                               DIRTY-TRANSFORM)))))
+                          (let ((nx (bv-ref-f32-le rbuf ro))
+                                (ny (bv-ref-f32-le rbuf (+ ro 4)))
+                                (nw (bv-ref-f32-le rbuf (+ ro 8)))
+                                (nh (bv-ref-f32-le rbuf (+ ro 12)))
+                                (ox (node-rect-x node))
+                                (oy (node-rect-y node))
+                                (ow (node-rect-w node))
+                                (oh (node-rect-h node)))
+                            (if (not (and (= nx ox) (= ny oy) (= nw ow) (= nh oh)))
+                                (begin
+                                  (node-rect-x-set! node nx)
+                                  (node-rect-y-set! node ny)
+                                  (node-rect-w-set! node nw)
+                                  (node-rect-h-set! node nh)
+                                  ;; Only invalidate paint/custom-draws for nodes
+                                  ;; whose computed geometry actually changed.
+                                  (set! scene-paint-dirty #t)
+                                  (node-dirty-set! node
+                                    (bit-or DIRTY-PAINT
+                                            (bit-and (node-dirty node)
+                                                     DIRTY-TRANSFORM))))
+                                (node-dirty-set! node
+                                  (bit-and (node-dirty node)
+                                           (bit-or DIRTY-PAINT DIRTY-TRANSFORM))))))
                       (if (ui-native-available?)
                           (begin
                             (node-translate-x-set! node (bv-ref-f32-le xfb xo))
