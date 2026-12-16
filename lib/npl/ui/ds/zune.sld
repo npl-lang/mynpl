@@ -20,6 +20,7 @@
           (npl ui signal)
           (npl ui scene)
           (npl ui anim)
+          (npl ui sxml)
           (npl ui draw)
           (npl ui canvas)
           (npl ui primitives))

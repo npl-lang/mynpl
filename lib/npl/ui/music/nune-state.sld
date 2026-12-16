@@ -596,6 +596,6 @@
                                              (nune-play-from-list! app
                                                (untrack (lambda () (signal-get (nune-app-queue-sig app))))
                                                (untrack (lambda () (signal-get (nune-app-current-idx-sig app))))))
-                                            ((eq? rep 'all) (nune-next-track! app)))))))))))
+                                            ((eq? rep 'all) (nune-next-track! app))))))))))))
                   (loop)))
-              #f)))))))
+              #f))))))
