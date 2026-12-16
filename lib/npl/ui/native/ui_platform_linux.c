@@ -73,6 +73,9 @@ static int32_t x11_translate_keysym(KeySym ks)
         case XK_End: return NPL_UI_KEY_END;
         case XK_Page_Up: return NPL_UI_KEY_PAGE_UP;
         case XK_Page_Down: return NPL_UI_KEY_PAGE_DOWN;
+        case XK_Alt_L:
+        case XK_Alt_R: return NPL_UI_KEY_ALT;
+        case XK_F12: return NPL_UI_KEY_F12;
         default:
             if (ks >= 'a' && ks <= 'z') return (int32_t)(ks - 'a' + 'A');
             if (ks < 128) return (int32_t)ks;

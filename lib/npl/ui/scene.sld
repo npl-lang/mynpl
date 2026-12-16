@@ -10,7 +10,7 @@
           make-scene-node scene-node?
           node-kind node-id node-parent node-children
           node-dirty node-mark-dirty!
-          node-prop-ref node-prop-set!
+          node-props node-prop-ref node-prop-set!
           node-append-child! node-remove-child! node-replace-children!
           node-rect-x node-rect-y node-rect-w node-rect-h
           node-scroll-x node-scroll-y node-scroll-set!
@@ -844,9 +844,9 @@
                             (sync-style! node)
                             (let ((custom (node-prop-ref node 'on-paint #f)))
                               (if custom
-                                  (let-values (((ax ay) (node-absolute-xy node)))
+                                  (begin
                                     (draw-list-reset! scene-custom-dl)
-                                    (custom scene-custom-dl ax ay
+                                    (custom scene-custom-dl 0.0 0.0
                                             (node-rect-w node) (node-rect-h node))
                                     (ui-scene-node-set-custom-draw
                                       (node-id node)

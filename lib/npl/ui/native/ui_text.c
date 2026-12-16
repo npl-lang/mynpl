@@ -59,7 +59,7 @@ typedef struct {
     uint32_t shelf_x;
     uint32_t shelf_y;
     uint32_t shelf_h;
-    int dirty;
+    uint64_t version;
     int frame_active;
     int pending_reset;
     AtlasGlyph cache[GLYPH_CACHE_CAP];
@@ -100,7 +100,7 @@ static void atlas_reset_shelf(void)
     g_atlas.shelf_x = 1;
     g_atlas.shelf_y = 1;
     g_atlas.shelf_h = 0;
-    g_atlas.dirty = 1;
+    g_atlas.version++;
     g_atlas.pending_reset = 0;
 }
 
@@ -144,7 +144,7 @@ static int atlas_ensure_init(void)
     if (!g_atlas.pixels) return -1;
     g_atlas.shelf_x = 1;
     g_atlas.shelf_y = 1;
-    g_atlas.dirty = 1;
+    g_atlas.version = 1;
     g_atlas.frame_active = 0;
     g_atlas.pending_reset = 0;
 #ifdef _WIN32
@@ -215,7 +215,7 @@ static int atlas_pack_alpha(const uint8_t *alpha_buf, uint32_t w, uint32_t h,
 
     g_atlas.shelf_x += w + 1;
     if (h > g_atlas.shelf_h) g_atlas.shelf_h = h;
-    g_atlas.dirty = 1;
+    g_atlas.version++;
     return 1;
 }
 
@@ -861,12 +861,14 @@ int npl_ui_text_missing_glyphs(const char *utf8, size_t len, int family)
 
 
 int npl_ui_text_sync_atlas(NplUiGpuContext *gpu,
-                           const NplUiGpuBackend *backend)
+                           const NplUiGpuBackend *backend,
+                           uint64_t *synced_version)
 {
     if (!gpu || !backend || !backend->upload_atlas) return 0;
-    if (!g_atlas.initialized || !g_atlas.dirty) return 0;
+    if (!g_atlas.initialized || g_atlas.version == 0) return 0;
+    if (synced_version && *synced_version == g_atlas.version) return 0;
     if (backend->upload_atlas(gpu, g_atlas.pixels, ATLAS_SIZE, ATLAS_SIZE) == 0) {
-        g_atlas.dirty = 0;
+        if (synced_version) *synced_version = g_atlas.version;
         return 0;
     }
     return -1;

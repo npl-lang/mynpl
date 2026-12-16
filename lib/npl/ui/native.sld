@@ -20,7 +20,7 @@
           ui-media-available?
           ui-video-encoder-open ui-video-encoder-write-frame ui-video-encoder-close
           ui-audio-open ui-audio-play ui-audio-pause ui-audio-seek
-          ui-audio-set-volume ui-audio-close ui-audio-status
+          ui-audio-set-volume ui-audio-set-eq ui-audio-close ui-audio-status
           ui-media-decode-image
           ui-scene-node-create ui-scene-node-set-layout
           ui-scene-node-set-meta ui-scene-node-set-transform ui-scene-node-set-style
@@ -46,7 +46,7 @@
           MOD-SHIFT MOD-CTRL MOD-ALT MOD-SUPER
           KEY-BACKSPACE KEY-TAB KEY-ENTER KEY-ESCAPE KEY-SPACE KEY-DELETE
           KEY-LEFT KEY-RIGHT KEY-UP KEY-DOWN KEY-HOME KEY-END
-          KEY-PAGE-UP KEY-PAGE-DOWN)
+          KEY-PAGE-UP KEY-PAGE-DOWN KEY-ALT KEY-F12)
   (import (scheme base)
           (scheme inexact)
           (npl ffi)
@@ -93,6 +93,8 @@
     (define KEY-END 261)
     (define KEY-PAGE-UP 262)
     (define KEY-PAGE-DOWN 263)
+    (define KEY-ALT 264)
+    (define KEY-F12 290)
 
     (define (bv-set-u32-le! bv off val)
       (let ((v (exact (floor (if (< val 0) (+ val 4294967296) val)))))
@@ -223,6 +225,7 @@
        (define aud-pause-raw #f)
        (define aud-seek-raw #f)
        (define aud-vol-raw #f)
+       (define aud-eq-raw #f)
        (define aud-close-raw #f)
        (define aud-status-raw #f)
        (define img-decode-raw #f)
@@ -306,6 +309,7 @@
                            (set! aud-pause-raw (ffi-procedure "npl_ui_audio_pause_ffi" 1))
                            (set! aud-seek-raw (ffi-procedure "npl_ui_audio_seek_ffi" 2))
                            (set! aud-vol-raw (ffi-procedure "npl_ui_audio_set_volume_ffi" 2))
+                           (set! aud-eq-raw (ffi-procedure "npl_ui_audio_set_eq_ffi" 6))
                            (set! aud-close-raw (ffi-procedure "npl_ui_audio_close_ffi" 1))
                            (set! aud-status-raw (ffi-procedure "npl_ui_audio_status_ffi" 2))
                            (set! img-decode-raw (ffi-procedure "npl_ui_media_decode_image_ffi" 3))
@@ -619,6 +623,12 @@
     (define (ui-audio-set-volume handle vol)
       (require-ui-native!)
       (aud-vol-raw handle (inexact vol)))
+
+    (define (ui-audio-set-eq handle b0 b1 b2 b3 b4)
+      (require-ui-native!)
+      (if aud-eq-raw
+          (aud-eq-raw handle (inexact b0) (inexact b1) (inexact b2) (inexact b3) (inexact b4))
+          -1))
 
     (define (ui-audio-close handle)
       (require-ui-native!)

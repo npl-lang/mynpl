@@ -8,10 +8,11 @@
           zune-palette zune-color zune-accent-for-idx zune-string-hash
           zune-metro-decel zune-spring-snappy zune-spring-smooth
           zune-enter zune-pivot-dir
-          zune-scroll-box
+          zune-scroll-box zune-scroll-box-auto
           zune-pivot-item zune-subtab-item zune-link-text
           zune-primary-button zune-secondary-button
           zune-cover-tile zune-thumb-tile zune-album-tile zune-artist-tile
+          zune-fee-badge
           zune-mini-eq zune-spectrum-bars
           zune-scrub-bar zune-volume-slider)
   (import (scheme base)
@@ -107,6 +108,50 @@
                    (cur (untrack (lambda () (signal-get scroll-y-sig))))
                    (nxt (max 0.0 (min ms (- cur dy)))))
               (signal-set! scroll-y-sig nxt)
+              'stop)))
+        (node-prop-set! node 'on-paint
+          (lambda (dl x y w h)
+            (let ((ms (compute-max-scroll)))
+              (if (and (> ms 1.0) (> h 0.0))
+                  (let* ((sy (max 0.0 (min ms (untrack (lambda () (signal-get scroll-y-sig))))))
+                         (content-h (+ h ms))
+                         (thumb-h (max 28.0 (* h (/ h content-h))))
+                         (travel (max 0.0 (- h thumb-h)))
+                         (ratio (min 1.0 (/ sy ms)))
+                         (tx (- (+ x w) 5.0))
+                         (dark? (untrack (lambda () (signal-get dark-sig)))))
+                    (draw-quad! dl tx y 4.0 h (if dark? #xFFFFFF18 #x00000014) 2.0)
+                    (draw-quad! dl tx (+ y (* travel ratio)) 4.0 thumb-h
+                                (if dark? #xFFFFFF66 #x00000048) 2.0))))))
+        (create-effect
+          (lambda ()
+            (node-prop-set! node 'scroll-rev (signal-get scroll-y-sig))))
+        node))
+
+    ;; Auto-loading infinite scroll variant: invokes (on-near-bottom) when scrolling
+    ;; within 140px of the bottom edge.
+    (define (zune-scroll-box-auto dark-sig height-fn gap on-near-bottom . children)
+      (let* ((scroll-y-sig (make-signal 0.0))
+             (inner (mount-vnode `(box (direction column flex-shrink 0 gap ,gap padding (0 12 0 0))
+                                     ,@children)))
+             (node (mount-vnode `(scroll-view (height ,height-fn flex-shrink 0 direction column clip #t)
+                                   ,inner))))
+        (define (compute-max-scroll)
+          (max 0.0 (- (node-rect-h inner) (node-rect-h node))))
+        (create-effect
+          (lambda ()
+            (let* ((ms (compute-max-scroll))
+                   (sy (max 0.0 (min ms (signal-get scroll-y-sig)))))
+              (node-scroll-set! node 0.0 sy))))
+        (node-prop-set! node 'on-wheel
+          (lambda (ev)
+            (let* ((dy (cadr ev))
+                   (ms (compute-max-scroll))
+                   (cur (untrack (lambda () (signal-get scroll-y-sig))))
+                   (nxt (max 0.0 (min ms (- cur dy)))))
+              (signal-set! scroll-y-sig nxt)
+              (if (and on-near-bottom (< dy 0.0) (<= (- ms nxt) 140.0))
+                  (on-near-bottom))
               'stop)))
         (node-prop-set! node 'on-paint
           (lambda (dl x y w h)
@@ -274,6 +319,23 @@
                (text (font-size 11.0 wrap none
                       color ,(lambda () (zune-color dark-sig 'muted)))
                      ,subtitle))))))
+
+    ;; Compact VIP / Paid / SQ song fee badge (returns empty list when free)
+    (define (zune-fee-badge fee)
+      (cond
+        ((= fee 1)
+         `((box (height 15 padding (0 5) flex-shrink 0 radius 2.0 align center justify center
+                 bg #xD4A01733 border-width 1.0 border-color #xD4A017CC)
+             (text (font-size 9.0 weight 800 wrap none color #xF5C842FF) "VIP"))))
+        ((= fee 4)
+         `((box (height 15 padding (0 5) flex-shrink 0 radius 2.0 align center justify center
+                 bg #xF36F2133 border-width 1.0 border-color #xF36F21CC)
+             (text (font-size 9.0 weight 800 wrap none color #xF36F21FF) "付费"))))
+        ((= fee 8)
+         `((box (height 15 padding (0 4) flex-shrink 0 radius 2.0 align center justify center
+                 bg #x00B4D822 border-width 1.0 border-color #x00B4D888)
+             (text (font-size 8.5 weight 700 wrap none color #x48CAE4FF) "SQ"))))
+        (else '())))
 
     ;; ---- Audio Visualizers & Transport Sliders ------------------------
     (define (zune-mini-eq playing-sig spectrum-sig)

@@ -121,10 +121,18 @@ struct NplUiGpuContext {
     WGPUBuffer uniform_buf;
     WGPUBuffer quad_buf;
     size_t quad_buf_cap;
+    WGPUBindGroup quad_bg;
+    WGPUBuffer quad_bg_buf;
+    size_t quad_bg_cap;
     WGPUBuffer glyph_buf;
     size_t glyph_buf_cap;
+    WGPUBindGroup glyph_bg;
+    WGPUBuffer glyph_bg_buf;
+    size_t glyph_bg_cap;
+    WGPUTextureView glyph_bg_atlas_view;
     WGPUBuffer path_buf;
     size_t path_buf_cap;
+    WGPUBindGroup path_bg;
     WGPUBuffer glass_buf;
     size_t glass_buf_cap;
     WGPUBuffer material_buf;

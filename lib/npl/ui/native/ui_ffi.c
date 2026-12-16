@@ -151,12 +151,12 @@ NplVal npl_ui_window_info(NplVal h_v, NplVal out_v)
     slot = npl_ui_slot_acquire(npl_fixnum_value(h_v));
     if (!slot) return npl_fixnum(-1);
 
-    if (slot->platform) {
-        npl_ui_platform_get_size(slot->platform, &slot->width, &slot->height, &slot->scale);
-    }
     w = slot->width;
     h = slot->height;
     sc = slot->scale;
+    if (slot->platform) {
+        npl_ui_platform_get_size(slot->platform, &w, &h, &sc);
+    }
     hl = slot->is_headless;
     npl_ui_slot_release(slot);
 
@@ -365,7 +365,7 @@ NplVal npl_ui_frame_submit(NplVal h_v, NplVal cmd_v, NplVal len_v)
 #ifdef __APPLE__
     {
         void *arp = npl_ui_platform_autorelease_push();
-        npl_ui_text_sync_atlas(slot->gpu, slot->backend);
+        npl_ui_text_sync_atlas(slot->gpu, slot->backend, &slot->atlas_version);
         rc = slot->backend->submit_frame(
             slot->gpu, cmd->data, len,
             (float)slot->width / (slot->scale > 0.0f ? slot->scale : 1.0f),
@@ -375,7 +375,7 @@ NplVal npl_ui_frame_submit(NplVal h_v, NplVal cmd_v, NplVal len_v)
         npl_ui_platform_autorelease_pop(arp);
     }
 #else
-    npl_ui_text_sync_atlas(slot->gpu, slot->backend);
+    npl_ui_text_sync_atlas(slot->gpu, slot->backend, &slot->atlas_version);
     rc = slot->backend->submit_frame(
         slot->gpu, cmd->data, len,
         (float)slot->width / (slot->scale > 0.0f ? slot->scale : 1.0f),
@@ -988,6 +988,18 @@ NplVal npl_ui_audio_set_volume_ffi(NplVal h_v, NplVal vol_v)
 {
     return npl_fixnum(npl_ui_audio_set_volume(
         (int32_t)npl_fixnum_value(h_v), (float)npl_real_double(vol_v)));
+}
+
+NplVal npl_ui_audio_set_eq_ffi(NplVal h_v, NplVal b0_v, NplVal b1_v,
+                               NplVal b2_v, NplVal b3_v, NplVal b4_v)
+{
+    return npl_fixnum(npl_ui_audio_set_eq(
+        (int32_t)npl_fixnum_value(h_v),
+        (float)npl_real_double(b0_v),
+        (float)npl_real_double(b1_v),
+        (float)npl_real_double(b2_v),
+        (float)npl_real_double(b3_v),
+        (float)npl_real_double(b4_v)));
 }
 
 NplVal npl_ui_audio_close_ffi(NplVal h_v)

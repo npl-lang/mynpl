@@ -64,7 +64,9 @@ typedef enum {
     NPL_UI_KEY_HOME = 260,
     NPL_UI_KEY_END = 261,
     NPL_UI_KEY_PAGE_UP = 262,
-    NPL_UI_KEY_PAGE_DOWN = 263
+    NPL_UI_KEY_PAGE_DOWN = 263,
+    NPL_UI_KEY_ALT = 264,
+    NPL_UI_KEY_F12 = 290
 } NplUiKeyCode;
 
 /* Wire-format event record: 32 bytes, little-endian. */
@@ -335,6 +337,7 @@ typedef struct {
     NplUiPlatformWindow *platform;
     NplUiGpuContext *gpu;
     const NplUiGpuBackend *backend;
+    uint64_t atlas_version;
     NplUiEventQueue eq;
 } NplUiWindowSlot;
 
@@ -518,8 +521,26 @@ int npl_ui_text_shape_utf8(const char *utf8, size_t len, float font_size,
 void npl_ui_text_frame_begin(void);
 void npl_ui_text_frame_end(void);
 int npl_ui_text_sync_atlas(NplUiGpuContext *gpu,
-                           const NplUiGpuBackend *backend);
+                           const NplUiGpuBackend *backend,
+                           uint64_t *synced_version);
 
+
+/* 5-band parametric biquad Equalizer (ui_eq.c). */
+typedef struct {
+    float gain_db;
+    float b0, b1, b2, a1, a2;
+    float z1[2], z2[2];
+} NplUiEqBand;
+
+typedef struct {
+    float sample_rate;
+    int active;
+    NplUiEqBand bands[5];
+} NplUiEqState;
+
+void npl_ui_aeq_init(NplUiEqState *eq, float sample_rate);
+void npl_ui_aeq_set_gains(NplUiEqState *eq, const float gains_db[5]);
+void npl_ui_aeq_process_s16(NplUiEqState *eq, int16_t *pcm, int frames);
 
 /* FFmpeg media engine (video encoding, streaming audio, image decoding). */
 int32_t npl_ui_media_available(void);
@@ -534,6 +555,7 @@ int32_t npl_ui_audio_play(int32_t handle);
 int32_t npl_ui_audio_pause(int32_t handle);
 int32_t npl_ui_audio_seek(int32_t handle, double seconds);
 int32_t npl_ui_audio_set_volume(int32_t handle, float vol);
+int32_t npl_ui_audio_set_eq(int32_t handle, float b0, float b1, float b2, float b3, float b4);
 int32_t npl_ui_audio_close(int32_t handle);
 int32_t npl_ui_audio_status(int32_t handle, uint8_t *out, size_t out_len);
 int32_t npl_ui_media_decode_image(const uint8_t *data, size_t len,

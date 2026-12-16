@@ -275,6 +275,9 @@ typedef struct {
     double duration_sec;
     float volume;
     float spectrum[UI_MEDIA_SPECTRUM_BANDS];
+    NplUiEqState eq;
+    float eq_gains[5];
+    int eq_dirty;
 #if defined(_WIN32)
     HANDLE thread;
     CRITICAL_SECTION lock;
@@ -517,6 +520,126 @@ static void mac_aq_close(MacAudioQueueSink *sink)
         sink->started = 0;
     }
 }
+#elif defined(_WIN32)
+#define UI_WINMM_NUM_BUFFERS 4
+#define UI_WINMM_BUF_BYTES   16384
+
+typedef struct {
+    HWAVEOUT hwo;
+    HANDLE event;
+    WAVEHDR hdrs[UI_WINMM_NUM_BUFFERS];
+    uint8_t *bufs[UI_WINMM_NUM_BUFFERS];
+    int started;
+} WinMmAudioSink;
+
+static int winmm_open(WinMmAudioSink *sink, int sample_rate)
+{
+    WAVEFORMATEX wfx;
+    int i;
+    memset(sink, 0, sizeof(*sink));
+    sink->event = CreateEventW(NULL, FALSE, FALSE, NULL);
+    if (!sink->event) return -1;
+
+    memset(&wfx, 0, sizeof(wfx));
+    wfx.wFormatTag = WAVE_FORMAT_PCM;
+    wfx.nChannels = 2;
+    wfx.nSamplesPerSec = (DWORD)sample_rate;
+    wfx.wBitsPerSample = 16;
+    wfx.nBlockAlign = (WORD)(wfx.nChannels * (wfx.wBitsPerSample / 8));
+    wfx.nAvgBytesPerSec = wfx.nSamplesPerSec * wfx.nBlockAlign;
+
+    if (waveOutOpen(&sink->hwo, WAVE_MAPPER, &wfx,
+                    (DWORD_PTR)sink->event, 0, CALLBACK_EVENT) != MMSYSERR_NOERROR) {
+        CloseHandle(sink->event);
+        sink->event = NULL;
+        return -1;
+    }
+    for (i = 0; i < UI_WINMM_NUM_BUFFERS; i++) {
+        sink->bufs[i] = (uint8_t *)malloc(UI_WINMM_BUF_BYTES);
+        if (!sink->bufs[i]) {
+            int j;
+            waveOutClose(sink->hwo);
+            for (j = 0; j < i; j++) free(sink->bufs[j]);
+            CloseHandle(sink->event);
+            memset(sink, 0, sizeof(*sink));
+            return -1;
+        }
+        memset(&sink->hdrs[i], 0, sizeof(WAVEHDR));
+        sink->hdrs[i].lpData = (LPSTR)sink->bufs[i];
+        sink->hdrs[i].dwBufferLength = UI_WINMM_BUF_BYTES;
+        sink->hdrs[i].dwFlags = WHDR_DONE;
+    }
+    sink->started = 1;
+    return 0;
+}
+
+static void winmm_write(WinMmAudioSink *sink, const int16_t *pcm,
+                        int frames, NplUiAudioPlayer *p)
+{
+    const uint8_t *src = (const uint8_t *)pcm;
+    size_t remaining = (size_t)frames * 4u;
+    if (!sink->started || !sink->hwo) return;
+
+    while (remaining > 0 && !player_is_stopped(p)) {
+        int slot = -1;
+        int i;
+        while (slot < 0 && !player_is_stopped(p)) {
+            for (i = 0; i < UI_WINMM_NUM_BUFFERS; i++) {
+                if (sink->hdrs[i].dwFlags & WHDR_DONE) {
+                    slot = i;
+                    break;
+                }
+            }
+            if (slot < 0) {
+                WaitForSingleObject(sink->event, 50);
+            }
+        }
+        if (slot < 0) break;
+        if (sink->hdrs[slot].dwFlags & WHDR_PREPARED) {
+            waveOutUnprepareHeader(sink->hwo, &sink->hdrs[slot], sizeof(WAVEHDR));
+        }
+        {
+            size_t chunk = remaining > UI_WINMM_BUF_BYTES ? UI_WINMM_BUF_BYTES : remaining;
+            memcpy(sink->bufs[slot], src, chunk);
+            memset(&sink->hdrs[slot], 0, sizeof(WAVEHDR));
+            sink->hdrs[slot].lpData = (LPSTR)sink->bufs[slot];
+            sink->hdrs[slot].dwBufferLength = (DWORD)chunk;
+            if (waveOutPrepareHeader(sink->hwo, &sink->hdrs[slot], sizeof(WAVEHDR)) == MMSYSERR_NOERROR) {
+                if (waveOutWrite(sink->hwo, &sink->hdrs[slot], sizeof(WAVEHDR)) != MMSYSERR_NOERROR) {
+                    waveOutUnprepareHeader(sink->hwo, &sink->hdrs[slot], sizeof(WAVEHDR));
+                    sink->hdrs[slot].dwFlags = WHDR_DONE;
+                }
+            } else {
+                sink->hdrs[slot].dwFlags = WHDR_DONE;
+            }
+            src += chunk;
+            remaining -= chunk;
+        }
+    }
+}
+
+static void winmm_close(WinMmAudioSink *sink)
+{
+    int i;
+    if (!sink->started) return;
+    if (sink->hwo) {
+        waveOutReset(sink->hwo);
+        for (i = 0; i < UI_WINMM_NUM_BUFFERS; i++) {
+            if (sink->hdrs[i].dwFlags & WHDR_PREPARED) {
+                waveOutUnprepareHeader(sink->hwo, &sink->hdrs[i], sizeof(WAVEHDR));
+            }
+            free(sink->bufs[i]);
+            sink->bufs[i] = NULL;
+        }
+        waveOutClose(sink->hwo);
+        sink->hwo = NULL;
+    }
+    if (sink->event) {
+        CloseHandle(sink->event);
+        sink->event = NULL;
+    }
+    sink->started = 0;
+}
 #endif
 
 static int audio_interrupt_cb(void *opaque)
@@ -547,6 +670,10 @@ static void *audio_player_thread(void *arg)
     MacAudioQueueSink mac_aq;
     int mac_aq_ok = 0;
     memset(&mac_aq, 0, sizeof(mac_aq));
+#elif defined(_WIN32)
+    WinMmAudioSink winmm_sink;
+    int winmm_ok = 0;
+    memset(&winmm_sink, 0, sizeof(winmm_sink));
 #elif defined(NPL_UI_HAS_ALSA) && !defined(_WIN32)
     snd_pcm_t *alsa_pcm = NULL;
 #endif
@@ -556,6 +683,9 @@ static void *audio_player_thread(void *arg)
     av_dict_set(&opts, "headers",
                 "Referer: https://music.163.com/\r\nX-Real-IP: 118.88.80.80\r\n", 0);
     av_dict_set(&opts, "rw_timeout", "10000000", 0);
+    av_dict_set(&opts, "reconnect", "1", 0);
+    av_dict_set(&opts, "reconnect_streamed", "1", 0);
+    av_dict_set(&opts, "reconnect_delay_max", "5", 0);
 
     fmt = avformat_alloc_context();
     if (!fmt) {
@@ -637,6 +767,8 @@ static void *audio_player_thread(void *arg)
 
 #if defined(__APPLE__)
     mac_aq_ok = (mac_aq_open(&mac_aq, out_rate) == 0);
+#elif defined(_WIN32)
+    winmm_ok = (winmm_open(&winmm_sink, out_rate) == 0);
 #elif defined(NPL_UI_HAS_ALSA) && !defined(_WIN32)
     if (snd_pcm_open(&alsa_pcm, "default", SND_PCM_STREAM_PLAYBACK, 0) == 0) {
         if (snd_pcm_set_params(alsa_pcm, SND_PCM_FORMAT_S16_LE,
@@ -669,6 +801,8 @@ static void *audio_player_thread(void *arg)
         if (!play_flag) {
 #if defined(__APPLE__)
             if (mac_aq_ok && mac_aq.queue) AudioQueuePause(mac_aq.queue);
+#elif defined(_WIN32)
+            if (winmm_ok && winmm_sink.hwo) waveOutPause(winmm_sink.hwo);
 #endif
             while (!stop_flag && !play_flag && !seek_flag) {
                 player_sleep_ms(15);
@@ -678,16 +812,52 @@ static void *audio_player_thread(void *arg)
             if (mac_aq_ok && mac_aq.queue && play_flag && !stop_flag) {
                 AudioQueueStart(mac_aq.queue, NULL);
             }
+#elif defined(_WIN32)
+            if (winmm_ok && winmm_sink.hwo && play_flag && !stop_flag) {
+                waveOutRestart(winmm_sink.hwo);
+            }
 #endif
             continue;
         }
         int r = av_read_frame(fmt, pkt);
         if (r < 0) {
             if (r == AVERROR_EOF) {
+                /* Flush remaining buffered frames from decoder before marking ended. */
+                avcodec_send_packet(dec, NULL);
+                while (!player_is_stopped(p) && avcodec_receive_frame(dec, frame) == 0) {
+                    int out_samples = (int)av_rescale_rnd(
+                        swr_get_delay(swr, dec->sample_rate) + frame->nb_samples,
+                        out_rate, dec->sample_rate, AV_ROUND_UP);
+                    if (out_samples > pcm_cap) {
+                        int16_t *nb = (int16_t *)realloc(
+                            pcm_buf, (size_t)out_samples * 2u * sizeof(int16_t));
+                        if (!nb) break;
+                        pcm_buf = nb;
+                        pcm_cap = out_samples;
+                    }
+                    {
+                        uint8_t *out_ptr[1] = { (uint8_t *)pcm_buf };
+                        int converted = swr_convert(swr, out_ptr, out_samples,
+                                                    (const uint8_t **)frame->extended_data,
+                                                    frame->nb_samples);
+                        if (converted > 0) {
+                            update_spectrum_from_pcm(p, pcm_buf, converted);
+#if defined(__APPLE__)
+                            if (mac_aq_ok) mac_aq_write(&mac_aq, pcm_buf, converted, p);
+#elif defined(_WIN32)
+                            if (winmm_ok) winmm_write(&winmm_sink, pcm_buf, converted, p);
+#elif defined(NPL_UI_HAS_ALSA) && !defined(_WIN32)
+                            if (alsa_pcm) snd_pcm_writei(alsa_pcm, pcm_buf, (snd_pcm_uframes_t)converted);
+#endif
+                        }
+                    }
+                }
                 player_mark_ended(p);
                 player_sleep_ms(20);
                 continue;
             }
+            /* Non-EOF stream error: mark ended so UI does not stay stuck playing. */
+            player_mark_ended(p);
             break;
         }
         if (pkt->stream_index != stream_idx) {
@@ -713,6 +883,17 @@ static void *audio_player_thread(void *arg)
                 if (converted > 0) {
                     float vol = player_get_volume(p);
                     int s;
+                    player_lock(p);
+                    if (p->eq.sample_rate != (float)out_rate) {
+                        npl_ui_aeq_init(&p->eq, (float)out_rate);
+                        npl_ui_aeq_set_gains(&p->eq, p->eq_gains);
+                        p->eq_dirty = 0;
+                    } else if (p->eq_dirty) {
+                        npl_ui_aeq_set_gains(&p->eq, p->eq_gains);
+                        p->eq_dirty = 0;
+                    }
+                    npl_ui_aeq_process_s16(&p->eq, pcm_buf, converted);
+                    player_unlock(p);
                     if (vol < 0.999f) {
                         for (s = 0; s < converted * 2; s++) {
                             float v = (float)pcm_buf[s] * vol;
@@ -733,6 +914,13 @@ static void *audio_player_thread(void *arg)
 #if defined(__APPLE__)
                     if (mac_aq_ok) {
                         mac_aq_write(&mac_aq, pcm_buf, converted, p);
+                    } else {
+                        int ms = (int)((double)converted * 1000.0 / (double)out_rate);
+                        if (ms > 0) player_sleep_ms(ms);
+                    }
+#elif defined(_WIN32)
+                    if (winmm_ok) {
+                        winmm_write(&winmm_sink, pcm_buf, converted, p);
                     } else {
                         int ms = (int)((double)converted * 1000.0 / (double)out_rate);
                         if (ms > 0) player_sleep_ms(ms);
@@ -763,6 +951,8 @@ static void *audio_player_thread(void *arg)
 cleanup:
 #if defined(__APPLE__)
     if (mac_aq_ok) mac_aq_close(&mac_aq);
+#elif defined(_WIN32)
+    if (winmm_ok) winmm_close(&winmm_sink);
 #elif defined(NPL_UI_HAS_ALSA) && !defined(_WIN32)
     if (alsa_pcm) snd_pcm_close(alsa_pcm);
 #endif
@@ -861,6 +1051,23 @@ int32_t npl_ui_audio_set_volume(int32_t handle, float vol)
     if (vol > 1.0f) vol = 1.0f;
     player_lock(p);
     p->volume = vol;
+    player_unlock(p);
+    return 0;
+}
+
+int32_t npl_ui_audio_set_eq(int32_t handle, float b0, float b1, float b2, float b3, float b4)
+{
+    NplUiAudioPlayer *p;
+    if (handle <= 0 || handle > UI_MEDIA_MAX_PLAYERS) return -1;
+    p = &g_players[handle - 1];
+    if (!p->in_use) return -1;
+    player_lock(p);
+    p->eq_gains[0] = b0;
+    p->eq_gains[1] = b1;
+    p->eq_gains[2] = b2;
+    p->eq_gains[3] = b3;
+    p->eq_gains[4] = b4;
+    p->eq_dirty = 1;
     player_unlock(p);
     return 0;
 }
@@ -1065,6 +1272,8 @@ int32_t npl_ui_audio_play(int32_t h) { (void)h; return -1; }
 int32_t npl_ui_audio_pause(int32_t h) { (void)h; return -1; }
 int32_t npl_ui_audio_seek(int32_t h, double s) { (void)h; (void)s; return -1; }
 int32_t npl_ui_audio_set_volume(int32_t h, float v) { (void)h; (void)v; return -1; }
+int32_t npl_ui_audio_set_eq(int32_t h, float b0, float b1, float b2, float b3, float b4)
+{ (void)h; (void)b0; (void)b1; (void)b2; (void)b3; (void)b4; return -1; }
 int32_t npl_ui_audio_close(int32_t h) { (void)h; return -1; }
 int32_t npl_ui_audio_status(int32_t h, uint8_t *o, size_t l) { (void)h; (void)o; (void)l; return -1; }
 int32_t npl_ui_media_decode_image(const uint8_t *d, size_t l, int32_t w, int32_t h)

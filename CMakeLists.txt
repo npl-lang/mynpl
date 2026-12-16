@@ -90,6 +90,7 @@ set(_npl_ui_sources
   ${_ui_native_dir}/ui_text.c
   ${_ui_native_dir}/ui_text_cache.c
   ${_ui_native_dir}/ui_path.c
+  ${_ui_native_dir}/ui_eq.c
   ${_ui_native_dir}/ui_media.c
   ${_ui_native_dir}/ui_ffi.c
 )
@@ -106,7 +107,19 @@ if(WIN32)
     set(_npl_wgpu_link "${NPL_WGPU_NATIVE_DIR}/lib/wgpu_native.dll.lib")
   endif()
   set(_npl_wgpu_runtime "${NPL_WGPU_NATIVE_DIR}/lib/wgpu_native.dll")
-  list(APPEND _npl_ui_libs "${_npl_wgpu_link}" user32 gdi32 imm32)
+  list(APPEND _npl_ui_libs "${_npl_wgpu_link}" user32 gdi32 imm32 winmm)
+  if(NOT MSVC)
+    list(APPEND _npl_ui_libs -Wl,-Bstatic pthread -Wl,-Bdynamic)
+  endif()
+  find_package(PkgConfig QUIET)
+  if(PkgConfig_FOUND)
+    pkg_check_modules(NPL_UI_FFMPEG QUIET libavcodec libavformat libavutil libswscale libswresample)
+    if(NPL_UI_FFMPEG_FOUND)
+      list(APPEND _npl_ui_defs NPL_UI_HAS_FFMPEG=1)
+      list(APPEND _npl_ui_includes ${NPL_UI_FFMPEG_INCLUDE_DIRS})
+      list(APPEND _npl_ui_libs ${NPL_UI_FFMPEG_LINK_LIBRARIES})
+    endif()
+  endif()
 elseif(APPLE)
   enable_language(OBJC)
   list(APPEND _npl_ui_sources ${_ui_native_dir}/ui_platform_macos.m)
@@ -185,15 +198,15 @@ add_custom_command(
 add_custom_target(npl_ui_shaders DEPENDS "${_npl_ui_shader_header}")
 
 # ---- Build shared libnpl_ui into ./lib/npl/native/ for auto-discovery -------
-set(NPL_UI_NATIVE_OUT_DIR "${CMAKE_SOURCE_DIR}/lib/npl/native" CACHE PATH
+set(NPL_NATIVE_OUTPUT_DIR "${CMAKE_SOURCE_DIR}/lib/npl/native" CACHE PATH
   "Directory where libnpl_ui and sibling wgpu_native are staged for (npl native)")
 
 add_library(npl_ui SHARED ${_npl_ui_sources})
 add_dependencies(npl_ui npl_ui_shaders)
 set_target_properties(npl_ui PROPERTIES
   OUTPUT_NAME "npl_ui"
-  LIBRARY_OUTPUT_DIRECTORY "${NPL_UI_NATIVE_OUT_DIR}"
-  RUNTIME_OUTPUT_DIRECTORY "${NPL_UI_NATIVE_OUT_DIR}"
+  LIBRARY_OUTPUT_DIRECTORY "${NPL_NATIVE_OUTPUT_DIR}"
+  RUNTIME_OUTPUT_DIRECTORY "${NPL_NATIVE_OUTPUT_DIR}"
   ARCHIVE_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/lib"
 )
 target_include_directories(npl_ui PRIVATE
@@ -214,6 +227,11 @@ if(APPLE)
   )
 elseif(WIN32)
   target_link_libraries(npl_ui PRIVATE "${NPL_RUNTIME_SHARED}")
+  if(MSVC)
+    set_target_properties(npl_ui PROPERTIES WINDOWS_EXPORT_ALL_SYMBOLS ON)
+  else()
+    target_link_options(npl_ui PRIVATE -Wl,--export-all-symbols)
+  endif()
 else()
   target_link_libraries(npl_ui PRIVATE "${NPL_RUNTIME_SHARED}")
   set_target_properties(npl_ui PROPERTIES
@@ -241,9 +259,9 @@ endif()
 # Copy wgpu_native shared library beside libnpl_ui so $ORIGIN/@loader_path finds it.
 get_filename_component(_wgpu_rt_name "${_npl_wgpu_runtime}" NAME)
 add_custom_command(TARGET npl_ui POST_BUILD
-  COMMAND ${CMAKE_COMMAND} -E make_directory "${NPL_UI_NATIVE_OUT_DIR}"
+  COMMAND ${CMAKE_COMMAND} -E make_directory "${NPL_NATIVE_OUTPUT_DIR}"
   COMMAND ${CMAKE_COMMAND} -E copy_if_different
-    "${_npl_wgpu_runtime}" "${NPL_UI_NATIVE_OUT_DIR}/${_wgpu_rt_name}"
+    "${_npl_wgpu_runtime}" "${NPL_NATIVE_OUTPUT_DIR}/${_wgpu_rt_name}"
   COMMENT "npl_ui: staging ${_wgpu_rt_name} beside libnpl_ui"
 )
 

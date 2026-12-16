@@ -744,6 +744,97 @@ static void collect_portals(int32_t id, int *count)
 
 static uint8_t g_glyph_scratch[32u * 2048u];
 
+static void emit_custom_translated(SceneWriter *w, const uint8_t *bytes,
+                                   size_t len, float dx, float dy,
+                                   float sx, float sy)
+{
+    size_t pos = 0;
+    while (pos + 4 <= len) {
+        uint32_t op;
+        memcpy(&op, bytes + pos, 4);
+        pos += 4;
+        if (op == NPL_UI_CMD_CLEAR) {
+            if (pos + 16 > len) break;
+            writer_u32(w, op);
+            writer_bytes(w, bytes + pos, 16);
+            pos += 16;
+        } else if (op == NPL_UI_CMD_QUAD) {
+            NplUiQuadWire q;
+            if (pos + sizeof(q) > len) break;
+            memcpy(&q, bytes + pos, sizeof(q));
+            pos += sizeof(q);
+            q.x = dx + q.x * sx; q.y = dy + q.y * sy;
+            q.w *= sx; q.h *= sy;
+            writer_u32(w, op);
+            writer_bytes(w, &q, sizeof(q));
+        } else if (op == NPL_UI_CMD_GLYPH) {
+            NplUiGlyphWire g;
+            if (pos + sizeof(g) > len) break;
+            memcpy(&g, bytes + pos, sizeof(g));
+            pos += sizeof(g);
+            g.x = dx + g.x * sx; g.y = dy + g.y * sy;
+            g.w *= sx; g.h *= sy;
+            writer_u32(w, op);
+            writer_bytes(w, &g, sizeof(g));
+        } else if (op == NPL_UI_CMD_PUSH_CLIP) {
+            float r[4];
+            if (pos + 16 > len) break;
+            memcpy(r, bytes + pos, 16);
+            pos += 16;
+            r[0] = dx + r[0] * sx; r[1] = dy + r[1] * sy;
+            r[2] *= sx; r[3] *= sy;
+            writer_u32(w, op);
+            writer_bytes(w, r, 16);
+        } else if (op == NPL_UI_CMD_POP_CLIP) {
+            writer_u32(w, op);
+        } else if (op == NPL_UI_CMD_IMAGE) {
+            NplUiImageWire im;
+            if (pos + sizeof(im) > len) break;
+            memcpy(&im, bytes + pos, sizeof(im));
+            pos += sizeof(im);
+            im.x = dx + im.x * sx; im.y = dy + im.y * sy;
+            im.w *= sx; im.h *= sy;
+            writer_u32(w, op);
+            writer_bytes(w, &im, sizeof(im));
+        } else if (op == NPL_UI_CMD_PATH) {
+            uint32_t count, i;
+            if (pos + 4 > len) break;
+            memcpy(&count, bytes + pos, 4);
+            pos += 4;
+            if (pos + (size_t)count * sizeof(NplUiPathVertex) > len) break;
+            writer_u32(w, op);
+            writer_u32(w, count);
+            for (i = 0; i < count; i++) {
+                NplUiPathVertex v;
+                memcpy(&v, bytes + pos, sizeof(v));
+                pos += sizeof(v);
+                v.x = dx + v.x * sx; v.y = dy + v.y * sy;
+                writer_bytes(w, &v, sizeof(v));
+            }
+        } else if (op == NPL_UI_CMD_GLASS) {
+            NplUiGlassWire gl;
+            if (pos + sizeof(gl) > len) break;
+            memcpy(&gl, bytes + pos, sizeof(gl));
+            pos += sizeof(gl);
+            gl.x = dx + gl.x * sx; gl.y = dy + gl.y * sy;
+            gl.w *= sx; gl.h *= sy;
+            writer_u32(w, op);
+            writer_bytes(w, &gl, sizeof(gl));
+        } else if (op == NPL_UI_CMD_MATERIAL) {
+            NplUiMaterialWire mt;
+            if (pos + sizeof(mt) > len) break;
+            memcpy(&mt, bytes + pos, sizeof(mt));
+            pos += sizeof(mt);
+            mt.x = dx + mt.x * sx; mt.y = dy + mt.y * sy;
+            mt.w *= sx; mt.h *= sy;
+            writer_u32(w, op);
+            writer_bytes(w, &mt, sizeof(mt));
+        } else {
+            break;
+        }
+    }
+}
+
 static void paint_node(int32_t id, float ox, float oy, float inherited,
                        float scale, float clip_x0, float clip_y0,
                        float clip_x1, float clip_y1,
@@ -843,7 +934,8 @@ static void paint_node(int32_t id, float ox, float oy, float inherited,
             }
         }
         if (n->custom_len > 0 && n->custom) {
-            writer_bytes(w, n->custom, (size_t)n->custom_len);
+            emit_custom_translated(w, n->custom, (size_t)n->custom_len,
+                                   x, y, n->sx, n->sy);
         }
     }
 
@@ -1001,7 +1093,7 @@ void npl_ui_scene_live_resize_cb(void *userdata, int phys_w, int phys_h,
 #ifdef __APPLE__
         void *arp = npl_ui_platform_autorelease_push();
 #endif
-        npl_ui_text_sync_atlas(slot->gpu, slot->backend);
+        npl_ui_text_sync_atlas(slot->gpu, slot->backend, &slot->atlas_version);
         slot->backend->submit_frame(slot->gpu, g_live_draw, (size_t)n,
                                     lw, lh, scale);
 #ifdef __APPLE__

@@ -16,7 +16,11 @@
         (npl ui primitives)
         (npl ui ds zune)
         (npl ui music nune-state)
+        (npl ui music nune-auth)
+        (npl ui music nune-viz)
+        (npl ui music nune-queue)
         (npl ui music nune-browse)
+        (npl ui music nune-search)
         (npl ui music nune-detail))
 
 ;; ---- Minimal PNG writer for --headless-png verification ---------------
@@ -161,14 +165,22 @@
 ;; ---- Root Nune Shell --------------------------------------------------
 (define (build-nune-player initial-view initial-dark? live-fetch?)
   (let* ((app (make-nune-app initial-view initial-dark? live-fetch?))
+         (auth (make-nune-auth))
          (dark-sig (nune-app-dark-sig app))
          (view-sig (nune-app-view-sig app))
          (on-pivot (lambda (sym) (nune-switch-view! app sym))))
+    (nune-auth-load-session! auth live-fetch?)
     (nune-start-poller! app)
+    ;; Auto-sync NetEase personal library (likes, playlists, followed, daily rec) on login
+    (create-effect
+      (lambda ()
+        (let ((u (signal-get (nune-auth-user-sig auth))))
+          (if (and u (pair? u))
+              (nune-sync-user-library! app (list-ref u 0))))))
     `(box (width ,(lambda () (vector-ref (signal-get window-size-signal) 0))
            height ,(lambda () (vector-ref (signal-get window-size-signal) 1))
            direction column bg ,(lambda () (zune-color dark-sig 'bg)))
-       ;; Top Nune Header: Wordmark + Lowercase Panorama Pivot + Theme Toggle
+       ;; Top Nune Header: Wordmark + Lowercase Panorama Pivot + Account & Theme
        (box (height 72 flex-shrink 0 direction row align center justify space-between padding (14 32 8 32) clip #t)
          (box (direction row align center gap 28)
            (box (direction row align center gap 8)
@@ -177,22 +189,25 @@
                     color ,(lambda () (zune-color dark-sig 'text)))
                    "nune"))
            (box (direction row align center gap 22)
-             ,(zune-pivot-item dark-sig view-sig 'quickplay "quickplay" on-pivot)
+             ,(zune-pivot-item dark-sig view-sig 'quickplay  "discover" on-pivot)
              ,(zune-pivot-item dark-sig view-sig 'collection "collection" on-pivot)
+             ,(zune-pivot-item dark-sig view-sig 'search     "search" on-pivot)
              ,(zune-pivot-item dark-sig view-sig 'nowplaying "now playing" on-pivot)))
-         ,(pressable (lambda (_) (signal-update! dark-sig not))
-            (lambda (h _a _f)
-              `(box (height 28 padding (0 12) align center justify center
-                     bg ,(lambda () (if (signal-get h)
-                                        (zune-color dark-sig 'hover)
-                                        (zune-color dark-sig 'surface)))
-                     border-width 1.0 border-color ,(lambda () (zune-color dark-sig 'border))
-                     while-hover ((scale 1.03))
-                     while-tap ((scale 0.96))
-                     transition (,zune-spring-snappy))
-                 (text (font-size 11.0 weight 700 wrap none
-                        color ,(lambda () (zune-color dark-sig 'text)))
-                       ,(lambda () (if (signal-get dark-sig) "LIGHT CANVAS" "DARK CANVAS")))))))
+         (box (direction row align center gap 10)
+           ,(build-nune-account-btn dark-sig auth)
+           ,(pressable (lambda (_) (signal-update! dark-sig not) (nune-save-state! app))
+              (lambda (h _a _f)
+                `(box (height 28 padding (0 12) align center justify center
+                       bg ,(lambda () (if (signal-get h)
+                                          (zune-color dark-sig 'hover)
+                                          (zune-color dark-sig 'surface)))
+                       border-width 1.0 border-color ,(lambda () (zune-color dark-sig 'border))
+                       while-hover ((scale 1.03))
+                       while-tap ((scale 0.96))
+                       transition (,zune-spring-snappy))
+                   (text (font-size 11.0 weight 700 wrap none
+                          color ,(lambda () (zune-color dark-sig 'text)))
+                         ,(lambda () (if (signal-get dark-sig) "LIGHT CANVAS" "DARK CANVAS"))))))))
 
        ;; Active Pivot Body (exact height = window - header(72) - transport(78))
        (box (height ,nune-body-h flex-shrink 0 direction column clip #t)
@@ -200,6 +215,8 @@
             (lambda () (build-quickplay-view app)))
          ,(ui-show (make-computed (lambda () (eq? (signal-get view-sig) 'collection)))
             (lambda () (build-collection-view app)))
+         ,(ui-show (make-computed (lambda () (eq? (signal-get view-sig) 'search)))
+            (lambda () (build-search-view app)))
          ,(ui-show (make-computed (lambda () (eq? (signal-get view-sig) 'artist)))
             (lambda () (build-artist-view app)))
          ,(ui-show (make-computed (lambda () (eq? (signal-get view-sig) 'album)))
@@ -208,7 +225,15 @@
             (lambda () (build-now-playing-view app))))
 
        ;; Persistent Bottom Transport Bar
-       ,(build-transport-bar app))))
+       ,(build-transport-bar app)
+
+       ;; Overlays: Queue Drawer, 5-Band Equalizer, Add-to-Playlist & NetEase Login Modal
+       ,(build-nune-queue-drawer app)
+       ,(build-nune-eq-drawer dark-sig (nune-app-eq-open-sig app) (nune-app-eq-gains-sig app)
+          (lambda (idx db) (nune-set-eq-band! app idx db))
+          (lambda (vec) (nune-set-eq-vec! app vec)))
+       ,(build-nune-add-playlist-modal app)
+       ,(build-nune-login-modal dark-sig auth))))
 
 ;; ---- CLI Entry Point --------------------------------------------------
 (define (parse-cli-args args)

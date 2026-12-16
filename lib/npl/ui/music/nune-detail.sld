@@ -12,6 +12,8 @@
           (npl ui components)
           (npl ui ds zune)
           (npl ui music netease)
+          (npl ui music nune-icons)
+          (npl ui music nune-viz)
           (npl ui music nune-state)
           (npl ui music nune-browse))
   (begin
@@ -183,7 +185,8 @@
                                       color ,(lambda ()
                                                (if (nune-is-current-track? app tr)
                                                    ZUNE-MAGENTA (zune-color dark-sig 'text))))
-                                     ,(ncm-track-title tr)))
+                                     ,(ncm-track-title tr))
+                               ,@(zune-fee-badge (ncm-track-fee tr)))
                              (text (font-size 12.0 wrap none color ,(lambda () (zune-color dark-sig 'muted)))
                                    ,(ncm-format-ms (ncm-track-duration-ms tr))))))))))))))
 
@@ -214,15 +217,32 @@
                         (lambda () (ncm-track-artist (nune-current-track app)))
                         (untrack (lambda () (signal-get (nune-app-current-idx-sig app))))))))
              (box (direction column gap 6)
-               (text (font-size 10.0 weight 700 wrap none color ,(lambda () (zune-color dark-sig 'muted)))
-                     "LIVE SPECTRUM · PCM AUDIO")
-               ,(zune-spectrum-bars 300 60 (nune-app-spectrum-sig app))))
+               (box (direction row align center justify space-between)
+                 (text (font-size 10.0 weight 700 wrap none color ,(lambda () (zune-color dark-sig 'muted)))
+                       ,(lambda ()
+                          (string-append "VISUALIZER · " (viz-mode-label (signal-get (nune-app-viz-mode-sig app))))))
+                 (text (font-size 9.5 weight 600 wrap none color ,ZUNE-ORANGE) "CLICK TO SWITCH"))
+               ,(nune-visualizer-widget 300 68
+                  (nune-app-spectrum-sig app)
+                  (nune-app-viz-mode-sig app)
+                  (lambda () (nune-cycle-viz! app)))))
 
            ;; Right: Giant Metro Typography + Deep Links + Synced Lyrics
            (box (flex 1 direction column gap 16 clip #t)
              (box (direction column gap 8)
-               (text (font-size 11.0 weight 700 wrap none color ,ZUNE-ORANGE)
-                     "NOW PLAYING · NUNE")
+               (box (direction row align center gap 10)
+                 (text (font-size 11.0 weight 700 wrap none color ,ZUNE-ORANGE)
+                       "NOW PLAYING · NUNE")
+                 ,(ui-show (make-computed (lambda () (= (ncm-track-fee (nune-current-track app)) 1)))
+                    (lambda ()
+                      `(box (height 16 padding (0 6) radius 2.0 align center justify center
+                             bg #xD4A01733 border-width 1.0 border-color #xD4A017CC)
+                         (text (font-size 9.5 weight 800 wrap none color #xF5C842FF) "VIP 专享"))))
+                 ,(ui-show (make-computed (lambda () (= (ncm-track-fee (nune-current-track app)) 4)))
+                    (lambda ()
+                      `(box (height 16 padding (0 6) radius 2.0 align center justify center
+                             bg #xF36F2133 border-width 1.0 border-color #xF36F21CC)
+                         (text (font-size 9.5 weight 800 wrap none color #xF36F21FF) "付费专辑")))))
                (text (font-size 42.0 weight 300 wrap none
                       color ,(lambda () (zune-color dark-sig 'text)))
                      ,(lambda () (ncm-track-title (nune-current-track app))))
@@ -251,33 +271,61 @@
                                 color ,(lambda () (if (signal-get h) ZUNE-MAGENTA (zune-color dark-sig 'muted))))
                                ,(lambda () (string-append (ncm-track-album (nune-current-track app)) " →"))))))))
              (box (width 160 height 3 bg ,ZUNE-ORANGE bg2 ,ZUNE-MAGENTA grad-dir 1))
-             (box (direction column gap 10 padding (10 0))
+             ;; Bounded, Word-Wrapped Lyrics Container (never overlaps album art)
+             (box (flex 1 direction column gap 8 padding (6 0) clip #t)
                (text (font-size 10.0 weight 700 wrap none color ,(lambda () (zune-color dark-sig 'muted)))
                      "LYRICS")
-               ,(ui-for
-                  (make-computed
-                    (lambda ()
-                      (let* ((lrc (signal-get (nune-app-lyrics-sig app)))
-                             (active (ncm-lyric-at-time lrc (signal-get (nune-app-pos-sec-sig app))))
-                             (start (max 0 (- active 2))))
-                        (let loop ((xs lrc) (i 0) (acc '()))
-                          (if (or (null? xs) (>= i (+ start 7)))
-                              (reverse acc)
-                              (if (>= i start)
-                                  (loop (cdr xs) (+ i 1)
-                                        (cons (list i (= i active) (cdar xs)) acc))
-                                  (loop (cdr xs) (+ i 1) acc)))))))
-                  (lambda (row) (car row))
-                  (lambda (row-sig)
-                    `(box (,@(zune-enter live? 0.0 10.0 1.0 zune-metro-decel))
-                       (text (font-size ,(lambda () (if (cadr (signal-get row-sig)) 21.0 15.0))
-                              weight ,(lambda () (if (cadr (signal-get row-sig)) 700 400))
-                              wrap none
-                              color ,(lambda ()
-                                       (if (cadr (signal-get row-sig))
-                                           ZUNE-MAGENTA
-                                           (zune-color dark-sig 'muted))))
-                             ,(lambda () (list-ref (signal-get row-sig) 2)))))))))))
+               (box (max-width 640 direction column gap 8 clip #t)
+                 ,(ui-for
+                    (make-computed
+                      (lambda ()
+                        (let* ((lrc (signal-get (nune-app-lyrics-sig app)))
+                               (active (ncm-lyric-at-time lrc (signal-get (nune-app-pos-sec-sig app))))
+                               (start (max 0 (- active 2))))
+                          (let loop ((xs lrc) (i 0) (acc '()))
+                            (if (or (null? xs) (>= i (+ start 6)))
+                                (reverse acc)
+                                (if (>= i start)
+                                    (loop (cdr xs) (+ i 1)
+                                          (cons (list i (= i active) (cdar xs)) acc))
+                                    (loop (cdr xs) (+ i 1) acc)))))))
+                    (lambda (row) (car row))
+                    (lambda (row-sig)
+                      `(box (max-width 640 clip #t ,@(zune-enter live? 0.0 8.0 1.0 zune-metro-decel))
+                         (text (font-size ,(lambda () (if (cadr (signal-get row-sig)) 20.0 14.5))
+                                weight ,(lambda () (if (cadr (signal-get row-sig)) 700 400))
+                                wrap word
+                                color ,(lambda ()
+                                         (if (cadr (signal-get row-sig))
+                                             ZUNE-MAGENTA
+                                             (zune-color dark-sig 'muted))))
+                               ,(lambda () (list-ref (signal-get row-sig) 2))))))))
+             ;; Immersive Discovery: Similar Songs ("More Like This")
+             ,(ui-show (make-computed (lambda () (pair? (signal-get (nune-app-similar-tracks-sig app)))))
+                (lambda ()
+                  `(box (direction column gap 6 padding (6 0 0 0) flex-shrink 0 clip #t)
+                     (text (font-size 10.0 weight 700 wrap none color ,ZUNE-ORANGE)
+                           "MORE LIKE THIS · 相似歌曲发现")
+                     (box (direction row flex-wrap wrap gap 8)
+                       ,(ui-for
+                          (make-computed (lambda () (index-tracks (signal-get (nune-app-similar-tracks-sig app)) 5)))
+                          (lambda (p) (ncm-track-id (cdr p)))
+                          (lambda (p-sig)
+                            (let* ((p (untrack (lambda () (signal-get p-sig))))
+                                   (tr (cdr p)))
+                              (pressable
+                                (lambda (_)
+                                  (nune-play-from-list! app
+                                    (untrack (lambda () (signal-get (nune-app-similar-tracks-sig app))))
+                                    (car p)
+                                    "SIMILAR · 相似发现"))
+                                (lambda (h _a _f)
+                                  `(box (height 28 padding (0 10) direction row align center gap 6
+                                         bg ,(lambda () (if (signal-get h) ZUNE-MAGENTA (zune-color dark-sig 'surface)))
+                                         border-width 1.0 border-color ,(lambda () (zune-color dark-sig 'border)))
+                                     (text (font-size 11.5 weight 600 wrap none
+                                            color ,(lambda () (if (signal-get h) #xFFFFFFFF (zune-color dark-sig 'text))))
+                                           ,(string-append (ncm-track-title tr) " · " (ncm-track-artist tr)))))))))))))))))
 
     ;; ---- Persistent Bottom Transport Bar ------------------------------
     (define (build-transport-bar app)
@@ -331,37 +379,40 @@
                               color ,(lambda () (if (signal-get h) ZUNE-MAGENTA (zune-color dark-sig 'muted))))
                              ,(lambda () (ncm-track-artist (nune-current-track app)))))))
                ,(pressable (lambda (_) (nune-toggle-like! app))
-                  (lambda (_h _a _f)
+                  (lambda (h _a _f)
                     `(box (width 28 height 28 align center justify center
-                           while-hover ((scale 1.15))
-                           while-tap ((scale 0.85))
+                           bg ,(lambda () (if (signal-get h) (zune-color dark-sig 'hover) 0))
+                           while-hover ((scale 1.12)) while-tap ((scale 0.88))
                            transition (,zune-spring-snappy))
-                       (text (font-size 16.0 weight 700 wrap none
-                              color ,(lambda ()
-                                       (if (memv (ncm-track-id (nune-current-track app))
-                                                 (signal-get (nune-app-liked-ids-sig app)))
-                                           ZUNE-MAGENTA
-                                           (zune-color dark-sig 'muted))))
-                             ,(lambda ()
-                                (if (memv (ncm-track-id (nune-current-track app))
-                                          (signal-get (nune-app-liked-ids-sig app)))
-                                    "♥" "♡")))))))
+                       ,(ui-show (make-computed (lambda () (nune-track-liked? app (ncm-track-id (nune-current-track app)))))
+                          (lambda () (lucide-icon 'heart-filled 16 ZUNE-MAGENTA)))
+                       ,(ui-show (make-computed (lambda () (not (nune-track-liked? app (ncm-track-id (nune-current-track app))))))
+                          (lambda () (lucide-icon 'heart 16 (lambda () (zune-color dark-sig 'muted))))))))
+               ,(pressable (lambda (_) (signal-set! (nune-app-add-pl-track-sig app)
+                                                    (untrack (lambda () (nune-current-track app)))))
+                  (lambda (h _a _f)
+                    `(box (width 28 height 28 align center justify center
+                           bg ,(lambda () (if (signal-get h) (zune-color dark-sig 'hover) 0)))
+                       ,(lucide-icon 'plus 16 (lambda () (if (signal-get h) ZUNE-ORANGE (zune-color dark-sig 'muted))))))))
 
-             ;; Center Playback Controls
-             (box (direction row align center gap 18)
-               ,(pressable (lambda (_) (signal-update! (nune-app-shuffle-sig app) not))
-                  (lambda (_h _a _f)
-                    `(text (font-size 11.0 weight 700 wrap none
-                            color ,(lambda () (if (signal-get (nune-app-shuffle-sig app))
-                                                  ZUNE-MAGENTA (zune-color dark-sig 'muted))))
-                           "SHUF")))
+             ;; Center Playback Controls (Lucide Vector Icons)
+             (box (direction row align center gap 16)
+               ,(pressable (lambda (_)
+                             (signal-update! (nune-app-shuffle-sig app) not)
+                             (nune-save-state! app))
+                  (lambda (h _a _f)
+                    `(box (width 30 height 30 radius 15.0 align center justify center
+                           bg ,(lambda () (if (signal-get h) (zune-color dark-sig 'hover) 0)))
+                       ,(lucide-icon 'shuffle 16
+                          (lambda () (if (signal-get (nune-app-shuffle-sig app))
+                                         ZUNE-MAGENTA (zune-color dark-sig 'muted)))))))
                ,(pressable (lambda (_) (nune-prev-track! app))
                   (lambda (h _a _f)
                     `(box (width 32 height 32 radius 16.0 align center justify center
                            bg ,(lambda () (if (signal-get h) (zune-color dark-sig 'hover) 0))
                            while-hover ((scale 1.08)) while-tap ((scale 0.90))
                            transition (,zune-spring-snappy))
-                       ,(ui-icon 0 16 (lambda () (zune-color dark-sig 'text))))))
+                       ,(lucide-icon 'skip-back 17 (lambda () (zune-color dark-sig 'text))))))
                ,(pressable (lambda (_) (nune-toggle-play! app))
                   (lambda (h _a _f)
                     `(box (width 44 height 44 radius 22.0 align center justify center
@@ -371,43 +422,60 @@
                                                         ZUNE-MAGENTA (zune-color dark-sig 'text)))
                            while-hover ((scale 1.07)) while-tap ((scale 0.90))
                            transition (,zune-spring-snappy))
-                       ,(canvas 18 18
-                          (lambda (p _w _h)
-                            (let ((col (if (signal-get h) #xFFFFFFFF (zune-color dark-sig 'text))))
-                              (if (signal-get playing-sig)
-                                  (begin
-                                    (painter-quad! p 3.0 2.0 4.0 14.0 col 0.0)
-                                    (painter-quad! p 11.0 2.0 4.0 14.0 col 0.0))
-                                  (let ((pb (make-path)))
-                                    (path-move-to! pb 4.0 2.0)
-                                    (path-line-to! pb 16.0 9.0)
-                                    (path-line-to! pb 4.0 16.0)
-                                    (path-close! pb)
-                                    (painter-path! p pb col 0.0 #t)))))))))
+                       ,(ui-show playing-sig
+                          (lambda () (lucide-icon 'pause 18 (lambda () (if (signal-get h) #xFFFFFFFF (zune-color dark-sig 'text))))))
+                       ,(ui-show (make-computed (lambda () (not (signal-get playing-sig))))
+                          (lambda () (lucide-icon 'play 18 (lambda () (if (signal-get h) #xFFFFFFFF (zune-color dark-sig 'text)))))))))
                ,(pressable (lambda (_) (nune-next-track! app))
                   (lambda (h _a _f)
                     `(box (width 32 height 32 radius 16.0 align center justify center
                            bg ,(lambda () (if (signal-get h) (zune-color dark-sig 'hover) 0))
                            while-hover ((scale 1.08)) while-tap ((scale 0.90))
                            transition (,zune-spring-snappy))
-                       ,(ui-icon 1 16 (lambda () (zune-color dark-sig 'text))))))
+                       ,(lucide-icon 'skip-forward 17 (lambda () (zune-color dark-sig 'text))))))
                ,(pressable (lambda (_) (nune-cycle-repeat! app))
-                  (lambda (_h _a _f)
-                    `(text (font-size 11.0 weight 700 wrap none
-                            color ,(lambda () (if (eq? (signal-get (nune-app-repeat-sig app)) 'off)
-                                                  (zune-color dark-sig 'muted) ZUNE-ORANGE)))
-                           ,(lambda ()
-                              (if (eq? (signal-get (nune-app-repeat-sig app)) 'one) "REP 1" "REP"))))))
+                  (lambda (h _a _f)
+                    `(box (width 30 height 30 radius 15.0 align center justify center
+                           bg ,(lambda () (if (signal-get h) (zune-color dark-sig 'hover) 0)))
+                       ,(ui-show (make-computed (lambda () (eq? (signal-get (nune-app-repeat-sig app)) 'one)))
+                          (lambda () (lucide-icon 'repeat-1 16 ZUNE-ORANGE)))
+                       ,(ui-show (make-computed (lambda () (not (eq? (signal-get (nune-app-repeat-sig app)) 'one))))
+                          (lambda ()
+                            (lucide-icon 'repeat 16
+                              (lambda () (if (eq? (signal-get (nune-app-repeat-sig app)) 'off)
+                                             (zune-color dark-sig 'muted) ZUNE-ORANGE)))))))))
 
-             ;; Right: Timecode + Mute + Draggable Volume Slider
-             (box (width 268 direction row align center justify end gap 10)
+             ;; Right: Timecode + EQ + Play Queue + Volume (Lucide Vector Icons)
+             (box (width 330 direction row align center justify end gap 8)
                (box (width 82 flex-shrink 0 direction row justify end clip #t)
-                 (text (font-size 12.0 weight 500 wrap none
+                 (text (font-size 11.5 font-family mono weight 500 wrap none
                         color ,(lambda () (zune-color dark-sig 'muted)))
                        ,(lambda ()
                           (string-append (format-sec (inexact (signal-get (nune-app-pos-sec-int-sig app))))
                                          " / "
                                          (format-sec (signal-get (nune-app-dur-sec-sig app)))))))
+               ,(pressable
+                  (lambda (_)
+                    (signal-set! (nune-app-queue-open-sig app) #f)
+                    (signal-update! (nune-app-eq-open-sig app) not))
+                  (lambda (h _a _f)
+                    `(box (width 28 height 28 radius 4.0 align center justify center
+                           bg ,(lambda () (if (or (signal-get h) (signal-get (nune-app-eq-open-sig app)))
+                                              (zune-color dark-sig 'hover) 0)))
+                       ,(lucide-icon 'sliders 15
+                          (lambda () (if (signal-get (nune-app-eq-open-sig app))
+                                         ZUNE-MAGENTA (zune-color dark-sig 'muted)))))))
+               ,(pressable
+                  (lambda (_)
+                    (signal-set! (nune-app-eq-open-sig app) #f)
+                    (signal-update! (nune-app-queue-open-sig app) not))
+                  (lambda (h _a _f)
+                    `(box (width 28 height 28 radius 4.0 align center justify center
+                           bg ,(lambda () (if (or (signal-get h) (signal-get (nune-app-queue-open-sig app)))
+                                              (zune-color dark-sig 'hover) 0)))
+                       ,(lucide-icon 'list-music 16
+                          (lambda () (if (signal-get (nune-app-queue-open-sig app))
+                                         ZUNE-ORANGE (zune-color dark-sig 'muted)))))))
                ,(let ((last-vol 0.85))
                   (pressable
                     (lambda (_)
@@ -417,14 +485,11 @@
                               (begin (set! last-vol v) 0.0)
                               (if (> last-vol 0.05) last-vol 0.85)))))
                     (lambda (h _a _f)
-                      `(box (padding (4 2) align center justify center)
-                         (text (font-size 10.0 weight 700 wrap none
-                                color ,(lambda ()
-                                         (cond
-                                           ((<= (signal-get vol-sig) 0.01) ZUNE-ORANGE)
-                                           ((signal-get h) ZUNE-MAGENTA)
-                                           (else (zune-color dark-sig 'muted)))))
-                               ,(lambda ()
-                                  (if (<= (signal-get vol-sig) 0.01) "MUTE" "VOL")))))))
+                      `(box (width 26 height 26 align center justify center
+                             bg ,(lambda () (if (signal-get h) (zune-color dark-sig 'hover) 0)))
+                         ,(ui-show (make-computed (lambda () (<= (signal-get vol-sig) 0.01)))
+                            (lambda () (lucide-icon 'volume-mute 15 ZUNE-ORANGE)))
+                         ,(ui-show (make-computed (lambda () (> (signal-get vol-sig) 0.01)))
+                            (lambda () (lucide-icon 'volume 15 (lambda () (zune-color dark-sig 'muted)))))))))
                ,(zune-volume-slider dark-sig vol-sig
                   (lambda (v) (nune-set-volume! app v))))))))))

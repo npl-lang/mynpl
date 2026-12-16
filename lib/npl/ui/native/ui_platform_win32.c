@@ -8,6 +8,12 @@
 #ifndef WIN32_LEAN_AND_MEAN
 #define WIN32_LEAN_AND_MEAN
 #endif
+#ifndef UNICODE
+#define UNICODE
+#endif
+#ifndef _UNICODE
+#define _UNICODE
+#endif
 #include <windows.h>
 #include <windowsx.h>
 #include <imm.h>
@@ -62,6 +68,10 @@ static int32_t win32_translate_vk(WPARAM vk)
         case VK_END: return NPL_UI_KEY_END;
         case VK_PRIOR: return NPL_UI_KEY_PAGE_UP;
         case VK_NEXT: return NPL_UI_KEY_PAGE_DOWN;
+        case VK_MENU:
+        case VK_LMENU:
+        case VK_RMENU: return NPL_UI_KEY_ALT;
+        case VK_F12: return NPL_UI_KEY_F12;
         default: return (int32_t)vk;
     }
 }

@@ -9,6 +9,7 @@
           (npl ui components)
           (npl ui ds zune)
           (npl ui music netease)
+          (npl ui music nune-icons)
           (npl ui music nune-state))
   (begin
     (define (nune-album-card app al-entry tile-size)
@@ -93,7 +94,8 @@
                                      ((nune-is-current-track? app tr) ZUNE-MAGENTA)
                                      ((signal-get h) ZUNE-ORANGE)
                                      (else (zune-color dark-sig 'text)))))
-                         ,(ncm-track-title tr)))))
+                         ,(ncm-track-title tr))
+                   ,@(zune-fee-badge (ncm-track-fee tr)))))
            ,@(if (eq? mode 'table)
                  `((box (width 200 direction row align center clip #t)
                      ,(zune-link-text dark-sig (ncm-track-artist tr) link-sz
@@ -119,34 +121,36 @@
                           (lambda () (nune-open-album! app (ncm-track-album-id tr) (ncm-track-album tr)
                                                        (ncm-track-artist-id tr) (ncm-track-artist tr)
                                                        (ncm-track-cover-url tr)))))))
-           (text (font-size ,link-sz wrap none color ,(lambda () (zune-color dark-sig 'muted)))
-                 ,(ncm-format-ms (ncm-track-duration-ms tr))))))
+           (box (direction row align center gap 6 flex-shrink 0)
+             ,(pressable
+                (lambda (_) (nune-toggle-like! app tr))
+                (lambda (h _a _f)
+                  `(box (width 22 height 22 align center justify center
+                         bg ,(lambda () (if (signal-get h) (zune-color dark-sig 'hover) 0)))
+                     ,(ui-show (make-computed (lambda () (nune-track-liked? app (ncm-track-id tr))))
+                        (lambda () (lucide-icon 'heart-filled 13 ZUNE-MAGENTA)))
+                     ,(ui-show (make-computed (lambda () (not (nune-track-liked? app (ncm-track-id tr)))))
+                        (lambda () (lucide-icon 'heart 13 (lambda () (zune-color dark-sig 'subtle))))))))
+             ,(pressable
+                (lambda (_) (signal-set! (nune-app-add-pl-track-sig app) tr))
+                (lambda (h _a _f)
+                  `(box (width 22 height 22 align center justify center
+                         bg ,(lambda () (if (signal-get h) (zune-color dark-sig 'hover) 0)))
+                     ,(lucide-icon 'plus 13 (lambda () (if (signal-get h) ZUNE-ORANGE (zune-color dark-sig 'subtle)))))))
+             (text (font-size ,link-sz wrap none color ,(lambda () (zune-color dark-sig 'muted)))
+                   ,(ncm-format-ms (ncm-track-duration-ms tr)))))))
 
-    ;; ---- View 1: quickplay (Metro Tile Wall + Search + Top Tracks) ----
+    ;; ---- View 1: discover / quickplay (Zune Hero + Daily Rec + FM + Charts + Auto-Scroll)
     (define (build-quickplay-view app)
       (let ((dark-sig (nune-app-dark-sig app))
             (live? (nune-app-live-fetch? app))
             (dir (untrack (lambda () (signal-get (nune-app-pivot-dir-sig app))))))
-        `(box (flex 1 direction column gap 20 padding (8 32 16 32)
+        `(box (flex 1 direction column gap 14 padding (8 32 16 32)
                ,@(zune-enter live? (* 42.0 dir) 0.0 1.0 zune-metro-decel))
-           ;; Top Search & Status Bar
-           (box (height 36 flex-shrink 0 direction row align center gap 12)
-             (box (width 360 height 36 direction row align center padding (0 10)
-                   bg ,(lambda () (zune-color dark-sig 'surface))
-                   border-width 1.0 border-color ,(lambda () (zune-color dark-sig 'border)))
-               ,(ui-icon 9 14 (lambda () (zune-color dark-sig 'muted)))
-               (box (flex 1)
-                 ,(ui-text-input (nune-app-search-buf app) "search artists, albums, songs..." #t)))
-             ,(zune-primary-button "SEARCH" 36 (lambda () (nune-run-search! app)))
-             (box (flex 1))
-             (text (font-size 11.0 weight 600 wrap none
-                    color ,(lambda () (zune-color dark-sig 'muted)))
-                   ,(lambda () (signal-get (nune-app-status-sig app)))))
-
            ;; Asymmetric Metro Tile Grid
            (box (flex 1 direction row gap 24 clip #t)
-             ;; Left Column: Featured Hero Tile + Charts
-             (box (width 320 direction column gap 12)
+             ;; Left Column: Featured Hero Tile + Daily Rec & Personal FM + Charts
+             (box (width 320 flex-shrink 0 direction column gap 12)
                (text (font-size 11.0 weight 700 wrap none
                       color ,(lambda () (zune-color dark-sig 'muted)))
                      "FEATURED · NOW SPINNING")
@@ -159,7 +163,7 @@
                           (untrack (lambda () (signal-get (nune-app-queue-sig app))))
                           (untrack (lambda () (signal-get (nune-app-current-idx-sig app)))))))
                   (lambda (_h _a _f)
-                    `(box (width 320 height 220 direction column justify space-between padding 20
+                    `(box (width 320 height 196 direction column justify space-between padding 18
                            bg ,ZUNE-ORANGE bg2 ,ZUNE-MAGENTA grad-dir 1
                            ,@(zune-enter live? 0.0 14.0 0.96 zune-spring-smooth)
                            while-hover ((scale 1.02) (translate-y -2.0))
@@ -169,12 +173,43 @@
                                "NUNE CLOUD STREAM")
                          ,(zune-mini-eq (nune-app-playing-sig app) (nune-app-spectrum-sig app)))
                        (box (direction column gap 4)
-                         (text (font-size 28.0 weight 300 wrap none color #xFFFFFFFF)
+                         (text (font-size 26.0 weight 300 wrap none color #xFFFFFFFF)
                                ,(lambda () (ncm-track-title (nune-current-track app))))
-                         (text (font-size 14.0 weight 600 wrap none color #xFFFFFFDD)
+                         (text (font-size 13.0 weight 600 wrap none color #xFFFFFFDD)
                                ,(lambda () (string-append (ncm-track-artist (nune-current-track app))
                                                           " · "
                                                           (ncm-track-album (nune-current-track app)))))))))
+
+               ;; Daily Recommend + Personal FM Radar Live Tiles
+               (text (font-size 11.0 weight 700 wrap none
+                      color ,(lambda () (zune-color dark-sig 'muted)))
+                     "FOR YOU · 每日推荐与私人电台")
+               (box (direction row gap 8)
+                 ,(pressable
+                    (lambda (_) (nune-load-daily-rec! app))
+                    (lambda (_h _a _f)
+                      `(box (width 156 height 68 padding 10 direction column justify space-between
+                             bg #xD81B60FF bg2 #x8E24AAFF grad-dir 1
+                             while-hover ((scale 1.03) (translate-y -2.0))
+                             while-tap ((scale 0.96))
+                             transition (,zune-spring-snappy))
+                         (box (direction row align center gap 6)
+                           ,(lucide-icon 'sparkles 15 #xFFFFFFFF)
+                           (text (font-size 13.0 weight 700 wrap none color #xFFFFFFFF) "每日推荐"))
+                         (text (font-size 10.0 weight 500 wrap none color #xFFFFFFCC) "DAILY 30"))))
+                 ,(pressable
+                    (lambda (_) (nune-start-personal-fm! app))
+                    (lambda (_h _a _f)
+                      `(box (width 156 height 68 padding 10 direction column justify space-between
+                             bg #x00897BFF bg2 #x00ACC1FF grad-dir 1
+                             while-hover ((scale 1.03) (translate-y -2.0))
+                             while-tap ((scale 0.96))
+                             transition (,zune-spring-snappy))
+                         (box (direction row align center gap 6)
+                           ,(lucide-icon 'radio 15 #xFFFFFFFF)
+                           (text (font-size 13.0 weight 700 wrap none color #xFFFFFFFF) "私人 FM"))
+                         (text (font-size 10.0 weight 500 wrap none color #xFFFFFFCC) "RADAR RADIO")))))
+
                (text (font-size 11.0 weight 700 wrap none
                       color ,(lambda () (zune-color dark-sig 'muted)))
                      "CHARTS · 排行榜")
@@ -185,29 +220,39 @@
                             (pressable
                               (lambda (_) (nune-load-chart! app cid lbl))
                               (lambda (_h _a _f)
-                                `(box (width 156 height 66 padding 10 direction column justify space-between
+                                `(box (width 156 height 56 padding 10 direction column justify space-between
                                        bg ,col
                                        while-hover ((scale 1.03) (translate-y -2.0))
                                        while-tap ((scale 0.96))
                                        transition (,zune-spring-snappy))
                                    (text (font-size 13.0 weight 700 wrap none color #xFFFFFFFF) ,lbl)
                                    (text (font-size 10.0 weight 500 wrap none color #xFFFFFFCC) ,sub))))))
-                        (list (list ncm-chart-hot      "热歌榜" "HOT 50"       #xED008CFF)
+                        (list (list ncm-chart-hot      "热歌榜" "HOT 60"       #xED008CFF)
                               (list ncm-chart-new      "新歌榜" "NEW RELEASES" #xF36F21FF)
                               (list ncm-chart-soaring  "飙升榜" "SOARING"      #x6A1B9AFF)
                               (list ncm-chart-original "原创榜" "ORIGINAL"     #x0078D4FF)))))
 
-             ;; Right Column: Live Playlist
+             ;; Right Column: Live Playlist with Auto-Loading Infinite Scroll
              (box (flex 1 direction column gap 10 clip #t)
                (box (height 18 flex-shrink 0 direction row justify space-between align center)
                  (text (font-size 11.0 weight 700 wrap none
                         color ,(lambda () (zune-color dark-sig 'muted)))
-                       ,(lambda () (signal-get (nune-app-chart-name-sig app))))
+                       ,(lambda ()
+                          (string-append (signal-get (nune-app-chart-name-sig app))
+                                         " · "
+                                         (number->string (length (signal-get (nune-app-tracks-sig app))))
+                                         " 首")))
                  (text (font-size 11.0 weight 600 wrap none color ,ZUNE-MAGENTA)
-                       "CLICK TRACK TO PLAY · ARTIST / ALBUM TO EXPLORE"))
-               ,(zune-scroll-box dark-sig (lambda () (max 140.0 (- (nune-body-h) 114.0))) 2
+                       ,(lambda () (signal-get (nune-app-status-sig app)))))
+               ,(zune-scroll-box-auto dark-sig
+                  (lambda () (max 140.0 (- (nune-body-h) 62.0)))
+                  2
+                  (lambda () (nune-load-more-tracks! app))
                   (ui-for
-                    (make-computed (lambda () (index-tracks (signal-get (nune-app-tracks-sig app)) 15)))
+                    (make-computed
+                      (lambda ()
+                        (index-tracks (signal-get (nune-app-tracks-sig app))
+                                      (signal-get (nune-app-tracks-limit-sig app)))))
                     (lambda (p) (ncm-track-id (cdr p)))
                     (lambda (pair-sig)
                       (nune-track-row app pair-sig 'quickplay
@@ -255,7 +300,9 @@
                ,(zune-subtab-item dark-sig col-tab 'artists   "ARTISTS · 艺术家" set-tab!)
                ,(zune-subtab-item dark-sig col-tab 'albums    "ALBUMS · 专辑" set-tab!)
                ,(zune-subtab-item dark-sig col-tab 'songs     "SONGS · 单曲" set-tab!)
-               ,(zune-subtab-item dark-sig col-tab 'favorites "FAVORITES · 收藏" set-tab!))
+               ,(zune-subtab-item dark-sig col-tab 'playlists "PLAYLISTS · 歌单" set-tab!)
+               ,(zune-subtab-item dark-sig col-tab 'favorites "FAVORITES · 收藏" set-tab!)
+               ,(zune-subtab-item dark-sig col-tab 'followed  "FOLLOWED · 关注" set-tab!))
              (text (font-size 11.0 weight 600 wrap none color ,(lambda () (zune-color dark-sig 'muted)))
                    ,(lambda () (signal-get (nune-app-chart-name-sig app)))))
 
@@ -383,18 +430,74 @@
                         `(box (direction row flex-shrink 0 gap 14 margin (0 0 14 0))
                            ,@(map (lambda (al) (nune-album-card app al 172)) row))))))))
 
-           ;; Sub-view D: SONGS Full Table
+           ;; Sub-view D: SONGS (Responsive 1-Col / 2-Col Wide Metro Table + Auto-Scroll)
            ,(ui-show (make-computed (lambda () (eq? (signal-get col-tab) 'songs)))
               (lambda ()
-                (zune-scroll-box dark-sig (lambda () (max 140.0 (- (nune-body-h) 68.0))) 2
-                  (ui-for
-                    (make-computed (lambda () (index-tracks (signal-get tracks-sig) #f)))
-                    (lambda (p) (ncm-track-id (cdr p)))
-                    (lambda (pair-sig)
-                      (nune-track-row app pair-sig 'table
-                        (lambda (idx) (nune-play-track-at! app idx))))))))
+                (let ((wide-sig (make-computed
+                                  (lambda () (>= (vector-ref (signal-get window-size-signal) 0) 1360.0)))))
+                  (zune-scroll-box-auto dark-sig
+                    (lambda () (max 140.0 (- (nune-body-h) 68.0)))
+                    2
+                    (lambda () (nune-load-more-tracks! app))
+                    (ui-show (make-computed (lambda () (not (signal-get wide-sig))))
+                      (lambda ()
+                        `(box (direction column gap 2)
+                           ,(ui-for
+                              (make-computed
+                                (lambda ()
+                                  (index-tracks (signal-get tracks-sig)
+                                                (signal-get (nune-app-tracks-limit-sig app)))))
+                              (lambda (p) (ncm-track-id (cdr p)))
+                              (lambda (pair-sig)
+                                (nune-track-row app pair-sig 'table
+                                  (lambda (idx) (nune-play-track-at! app idx))))))))
+                    (ui-show wide-sig
+                      (lambda ()
+                        `(box (direction column gap 4)
+                           ,(ui-for
+                              (make-computed
+                                (lambda ()
+                                  (chunk-rows
+                                    (index-tracks (signal-get tracks-sig)
+                                                  (signal-get (nune-app-tracks-limit-sig app)))
+                                    2)))
+                              (lambda (row) (ncm-track-id (cdr (car row))))
+                              (lambda (row-sig)
+                                (let ((row (untrack (lambda () (signal-get row-sig)))))
+                                  `(box (direction row flex-shrink 0 gap 16)
+                                     ,@(map (lambda (pr)
+                                              `(box (flex 1 clip #t)
+                                                 ,(nune-track-row app (make-signal pr) 'compact
+                                                    (lambda (idx) (nune-play-track-at! app idx)))))
+                                            row))))))))))))
 
-           ;; Sub-view E: FAVORITES
+           ;; Sub-view E: PLAYLISTS (Personal & Subscribed NetEase Playlists)
+           ,(ui-show (make-computed (lambda () (eq? (signal-get col-tab) 'playlists)))
+              (lambda ()
+                (zune-scroll-box dark-sig (lambda () (max 140.0 (- (nune-body-h) 68.0))) 0
+                  (ui-show (make-computed (lambda () (null? (signal-get (nune-app-user-playlists-sig app)))))
+                    (lambda ()
+                      `(box (padding (24 8))
+                         (text (font-size 13.0 color ,(lambda () (zune-color dark-sig 'muted)))
+                               "登录网易云账号后，将自动同步你的个人歌单与收藏歌单"))))
+                  (ui-for
+                    (make-computed (lambda () (chunk-rows (signal-get (nune-app-user-playlists-sig app)) 5)))
+                    (lambda (row) (list-ref (car row) 0))
+                    (lambda (row-sig)
+                      (let ((row (untrack (lambda () (signal-get row-sig)))))
+                        `(box (direction row flex-shrink 0 gap 14 margin (0 0 14 0))
+                           ,@(map (lambda (pl)
+                                    (let ((pid (list-ref pl 0))
+                                          (nm  (list-ref pl 1))
+                                          (cov (list-ref pl 2))
+                                          (cnt (list-ref pl 3)))
+                                      (zune-album-tile 176 (nune-get-cover-sig app cov) nm
+                                        "个人歌单"
+                                        (string-append (number->string cnt) " TRACKS")
+                                        (lambda () (nune-open-playlist! app pid nm)))))
+                                  row))))))))
+
+           ;; Sub-view F: FAVORITES
            ,(ui-show (make-computed (lambda () (eq? (signal-get col-tab) 'favorites)))
               (lambda ()
                 (zune-scroll-box dark-sig (lambda () (max 140.0 (- (nune-body-h) 68.0))) 4
@@ -402,4 +505,35 @@
                     (lambda (p) (ncm-track-id (cdr p)))
                     (lambda (pair-sig)
                       (nune-track-row app pair-sig 'favorite
-                        (lambda (idx) (nune-play-track-at! app idx)))))))))))))
+                        (lambda (idx) (nune-play-track-at! app idx))))))))
+
+           ;; Sub-view G: FOLLOWED (Followed Artists + Saved Albums)
+           ,(ui-show (make-computed (lambda () (eq? (signal-get col-tab) 'followed)))
+              (lambda ()
+                (zune-scroll-box dark-sig (lambda () (max 140.0 (- (nune-body-h) 68.0))) 14
+                  `(text (font-size 11.0 weight 700 wrap none color ,(lambda () (zune-color dark-sig 'muted)))
+                         "FOLLOWED ARTISTS · 关注的艺人")
+                  (ui-show (make-computed (lambda () (null? (signal-get (nune-app-sub-artists-sig app)))))
+                    (lambda ()
+                      `(text (font-size 12.0 color ,(lambda () (zune-color dark-sig 'muted)))
+                             "登录后显示你关注的网易云艺人")))
+                  (ui-for
+                    (make-computed (lambda () (chunk-rows (signal-get (nune-app-sub-artists-sig app)) 5)))
+                    (lambda (row) (list-ref (car row) 0))
+                    (lambda (row-sig)
+                      (let ((row (untrack (lambda () (signal-get row-sig)))))
+                        `(box (direction row flex-shrink 0 gap 12)
+                           ,@(map (lambda (ar) (nune-artist-card app ar)) row)))))
+                  `(text (font-size 11.0 weight 700 wrap none color ,(lambda () (zune-color dark-sig 'muted)))
+                         "SAVED ALBUMS · 收藏的专辑")
+                  (ui-show (make-computed (lambda () (null? (signal-get (nune-app-sub-albums-sig app)))))
+                    (lambda ()
+                      `(text (font-size 12.0 color ,(lambda () (zune-color dark-sig 'muted)))
+                             "登录后显示你收藏的专辑")))
+                  (ui-for
+                    (make-computed (lambda () (chunk-rows (signal-get (nune-app-sub-albums-sig app)) 5)))
+                    (lambda (row) (list-ref (car row) 0))
+                    (lambda (row-sig)
+                      (let ((row (untrack (lambda () (signal-get row-sig)))))
+                        `(box (direction row flex-shrink 0 gap 14)
+                           ,@(map (lambda (al) (nune-album-card app al 168)) row)))))))))))))

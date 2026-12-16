@@ -13,6 +13,7 @@
           vnode-tag vnode-props vnode-children)
   (import (scheme base)
           (npl control marks)
+          (npl ui native)
           (npl ui signal)
           (npl ui scene)
           (npl ui anim))
@@ -180,6 +181,10 @@
                 (props (vnode-props vnode))
                 (children (vnode-children vnode))
                 (node (make-scene-node tag)))
+           (on-cleanup
+             (lambda ()
+               (if (ui-native-available?)
+                   (ui-scene-node-destroy (node-id node)))))
            (for-each (lambda (kv) (bind-prop! node (car kv) (cdr kv))) props)
            (apply-motion! node props)
            (if (and (eq? tag 'text) (= (length children) 1))
