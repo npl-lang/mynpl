@@ -98,10 +98,13 @@
                         (make-computed (lambda () (chunk-rows (index-tracks (signal-get res-sig) #f) 2)))
                         (lambda (row) (map (lambda (pr) (ncm-track-id (cdr pr))) row))
                         (lambda (row-sig)
-                          (let ((row (untrack (lambda () (signal-get row-sig)))))
-                            `(box (direction row flex-shrink 0 gap 16)
+                          (let ((row (untrack (lambda () (signal-get row-sig))))
+                                (col-w (lambda ()
+                                         (max 320.0
+                                              (floor (/ (- (vector-ref (signal-get window-size-signal) 0) 112.0) 2.0))))))
+                            `(box (direction row flex-shrink 0 gap 24)
                                ,@(map (lambda (pr)
-                                        `(box (flex 1 clip #t)
+                                        `(box (width ,col-w flex-shrink 0 clip #t)
                                            ,(nune-track-row app (make-signal pr) 'compact
                                               (lambda (idx)
                                                 (nune-play-from-list! app

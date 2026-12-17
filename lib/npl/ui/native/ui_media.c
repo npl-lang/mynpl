@@ -101,6 +101,7 @@ static void encoder_cleanup(NplUiVideoEncoder *enc)
 
 int32_t npl_ui_media_available(void)
 {
+    av_log_set_level(AV_LOG_ERROR);
     return 1;
 }
 
@@ -1226,11 +1227,30 @@ int32_t npl_ui_media_decode_image(const uint8_t *data, size_t len,
                 int dw = target_w > 0 ? target_w : frame->width;
                 int dh = target_h > 0 ? target_h : frame->height;
                 size_t rgba_len = (size_t)dw * (size_t)dh * 4u;
+                enum AVPixelFormat src_fmt = (enum AVPixelFormat)frame->format;
+                int src_full_range = (frame->color_range == AVCOL_RANGE_JPEG);
+                switch (src_fmt) {
+                    case AV_PIX_FMT_YUVJ420P: src_fmt = AV_PIX_FMT_YUV420P; src_full_range = 1; break;
+                    case AV_PIX_FMT_YUVJ422P: src_fmt = AV_PIX_FMT_YUV422P; src_full_range = 1; break;
+                    case AV_PIX_FMT_YUVJ444P: src_fmt = AV_PIX_FMT_YUV444P; src_full_range = 1; break;
+                    case AV_PIX_FMT_YUVJ440P: src_fmt = AV_PIX_FMT_YUV440P; src_full_range = 1; break;
+                    default: break;
+                }
                 rgba = (uint8_t *)malloc(rgba_len);
                 sws = sws_getContext(frame->width, frame->height,
-                                     (enum AVPixelFormat)frame->format,
+                                     src_fmt,
                                      dw, dh, AV_PIX_FMT_RGBA,
                                      SWS_BILINEAR, NULL, NULL, NULL);
+                if (sws && src_full_range) {
+                    int *inv_table = NULL, *table = NULL;
+                    int src_range = 0, dst_range = 0, brightness = 0, contrast = 0, saturation = 0;
+                    if (sws_getColorspaceDetails(sws, &inv_table, &src_range,
+                                                 &table, &dst_range,
+                                                 &brightness, &contrast, &saturation) >= 0) {
+                        sws_setColorspaceDetails(sws, inv_table, 1, table, dst_range,
+                                                 brightness, contrast, saturation);
+                    }
+                }
                 if (rgba && sws) {
                     uint8_t *dst[1] = { rgba };
                     int dst_stride[1] = { dw * 4 };

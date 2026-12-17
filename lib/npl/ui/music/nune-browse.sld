@@ -394,13 +394,23 @@
                               `(box (direction row flex-shrink 0 gap 10 margin (0 0 10 0))
                                  ,@(map (lambda (al) (nune-album-card app al 116)) row)))))))
 
-                   ;; Column 3: SONGS
+                   ;; Column 3: SONGS (auto-paging on scroll)
                    (box (flex 1 direction column gap 8 clip #t)
                      (box (height 20 flex-shrink 0 justify center)
                        (text (font-size 11.0 weight 700 wrap none color ,(lambda () (zune-color dark-sig 'muted)))
                              "SONGS"))
-                     ,(zune-scroll-box dark-sig (lambda () (max 140.0 (- (nune-body-h) 96.0))) 2
-                        (ui-for filtered-tracks
+                     ,(zune-scroll-box-auto dark-sig
+                        (lambda () (max 140.0 (- (nune-body-h) 96.0)))
+                        2
+                        (lambda () (nune-load-more-tracks! app))
+                        (ui-for
+                          (make-computed
+                            (lambda ()
+                              (let ((lim (signal-get (nune-app-tracks-limit-sig app)))
+                                    (xs (signal-get filtered-tracks)))
+                                (let loop ((ys xs) (k lim) (acc '()))
+                                  (if (or (null? ys) (<= k 0)) (reverse acc)
+                                      (loop (cdr ys) (- k 1) (cons (car ys) acc)))))))
                           (lambda (p) (ncm-track-id (cdr p)))
                           (lambda (pair-sig)
                             (nune-track-row app pair-sig 'compact
@@ -463,10 +473,13 @@
                                     2)))
                               (lambda (row) (map (lambda (pr) (ncm-track-id (cdr pr))) row))
                               (lambda (row-sig)
-                                (let ((row (untrack (lambda () (signal-get row-sig)))))
-                                  `(box (direction row flex-shrink 0 gap 16)
+                                (let ((row (untrack (lambda () (signal-get row-sig))))
+                                      (col-w (lambda ()
+                                               (max 320.0
+                                                    (floor (/ (- (vector-ref (signal-get window-size-signal) 0) 104.0) 2.0))))))
+                                  `(box (direction row flex-shrink 0 gap 24)
                                      ,@(map (lambda (pr)
-                                              `(box (flex 1 clip #t)
+                                              `(box (width ,col-w flex-shrink 0 clip #t)
                                                  ,(nune-track-row app (make-signal pr) 'compact
                                                     (lambda (idx) (nune-play-track-at! app idx)))))
                                             row))))))))))))

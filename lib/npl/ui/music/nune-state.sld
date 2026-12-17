@@ -203,7 +203,7 @@
       (cover-id-sig       nune-app-cover-id-sig nune-app-cover-id-sig-set!)
       (album-cover-sig    nune-app-album-cover-sig nune-app-album-cover-sig-set!))
 
-    (define COVER-CACHE-MAX 24)
+    (define COVER-CACHE-MAX 80)
     (define user-sync-seq 0)
 
     (define (make-nune-app initial-view initial-dark? live-fetch?)
@@ -324,8 +324,8 @@
                   (if (and (nune-app-live-fetch? app) (ui-media-available?))
                       (ui-spawn-async
                         (lambda ()
-                          (let* ((bytes (nune-cache-cover-bytes url 160 ncm-fetch-cover-bytes))
-                                 (cid (if bytes (ui-media-decode-image bytes 160 160) -1)))
+                          (let* ((bytes (nune-cache-cover-bytes url 140 ncm-fetch-cover-bytes))
+                                 (cid (if bytes (ui-media-decode-image bytes 140 140) -1)))
                             (if (> cid 0)
                                 (ui-enqueue-main!
                                   (lambda ()
