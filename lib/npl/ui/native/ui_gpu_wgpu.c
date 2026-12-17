@@ -70,6 +70,129 @@ static void on_buffer_mapped(WGPUMapAsyncStatus status, WGPUStringView message,
 
 
 
+static int ensure_img_atlas_tex(NplUiGpuContext *ctx)
+{
+    WGPUTextureDescriptor td;
+    if (ctx->img_atlas_view) return 0;
+    memset(&td, 0, sizeof(td));
+    td.label = wgpu_str("npl_ui_image_atlas");
+    td.usage = WGPUTextureUsage_TextureBinding | WGPUTextureUsage_CopyDst;
+    td.dimension = WGPUTextureDimension_2D;
+    td.size.width = NPL_UI_IMG_ATLAS_SIZE;
+    td.size.height = NPL_UI_IMG_ATLAS_SIZE;
+    td.size.depthOrArrayLayers = 1;
+    td.format = WGPUTextureFormat_RGBA8Unorm;
+    td.mipLevelCount = 1;
+    td.sampleCount = 1;
+    ctx->img_atlas_tex = wgpuDeviceCreateTexture(ctx->device, &td);
+    if (!ctx->img_atlas_tex) return -1;
+    ctx->img_atlas_view = wgpuTextureCreateView(ctx->img_atlas_tex, NULL);
+    if (!ctx->img_atlas_view) {
+        wgpuTextureRelease(ctx->img_atlas_tex);
+        ctx->img_atlas_tex = NULL;
+        return -1;
+    }
+    return 0;
+}
+
+int npl_ui_gpu_pack_atlas_image(NplUiGpuContext *ctx, uint32_t id,
+                                float *u0, float *v0, float *u1, float *v1)
+{
+    uint32_t w = 0, h = 0, gen = 0;
+    const uint8_t *pixels = NULL;
+    size_t len = 0;
+    NplUiImageGpu *slot;
+    int cell;
+
+    if (!ctx || id == 0 || id >= NPL_UI_MAX_IMAGE_RESOURCES) return 0;
+    if (!npl_ui_image_get_gen((int32_t)id, &w, &h, &pixels, &len, &gen) ||
+        !pixels || w == 0 || h == 0) {
+        return 0;
+    }
+    if (w > NPL_UI_IMG_ATLAS_CELL - 2 || h > NPL_UI_IMG_ATLAS_CELL - 2) {
+        return 0; /* Large image -> use standalone texture */
+    }
+    if (ensure_img_atlas_tex(ctx) != 0) return 0;
+
+    slot = &ctx->images[id];
+    if (slot->atlas_cell > 0 && slot->gen == gen &&
+        ctx->img_atlas_owner[slot->atlas_cell - 1] == id) {
+        cell = slot->atlas_cell - 1;
+    } else {
+        uint32_t k;
+        cell = -1;
+        if (slot->tex) {
+            if (slot->bg) wgpuBindGroupRelease(slot->bg);
+            if (slot->view) wgpuTextureViewRelease(slot->view);
+            wgpuTextureRelease(slot->tex);
+            slot->bg = NULL; slot->view = NULL; slot->tex = NULL;
+        }
+        for (k = 0; k < NPL_UI_IMG_ATLAS_CAP; k++) {
+            uint32_t cand = (ctx->img_atlas_next + k) % NPL_UI_IMG_ATLAS_CAP;
+            uint32_t owner = ctx->img_atlas_owner[cand];
+            if (owner == 0) {
+                cell = (int)cand;
+                break;
+            }
+            if (owner < NPL_UI_MAX_IMAGE_RESOURCES) {
+                uint32_t ogen = 0;
+                if (!npl_ui_image_get_gen((int32_t)owner, NULL, NULL, NULL, NULL, &ogen) ||
+                    ogen != ctx->images[owner].gen) {
+                    ctx->images[owner].atlas_cell = 0;
+                    ctx->img_atlas_owner[cand] = 0;
+                    cell = (int)cand;
+                    break;
+                }
+            }
+        }
+        if (cell < 0) {
+            cell = (int)(ctx->img_atlas_next % NPL_UI_IMG_ATLAS_CAP);
+            uint32_t prev = ctx->img_atlas_owner[cell];
+            if (prev > 0 && prev < NPL_UI_MAX_IMAGE_RESOURCES) {
+                ctx->images[prev].atlas_cell = 0;
+            }
+        }
+        ctx->img_atlas_next = (uint32_t)((cell + 1) % NPL_UI_IMG_ATLAS_CAP);
+        ctx->img_atlas_owner[cell] = id;
+        slot->atlas_cell = (int16_t)(cell + 1);
+        slot->gen = gen;
+        slot->w = w;
+        slot->h = h;
+
+        {
+            uint32_t cx = (uint32_t)(cell % NPL_UI_IMG_ATLAS_GRID) * NPL_UI_IMG_ATLAS_CELL + 1u;
+            uint32_t cy = (uint32_t)(cell / NPL_UI_IMG_ATLAS_GRID) * NPL_UI_IMG_ATLAS_CELL + 1u;
+            WGPUTexelCopyTextureInfo dst;
+            WGPUTexelCopyBufferLayout layout;
+            WGPUExtent3D ext;
+            memset(&dst, 0, sizeof(dst));
+            dst.texture = ctx->img_atlas_tex;
+            dst.origin.x = cx;
+            dst.origin.y = cy;
+            dst.origin.z = 0;
+            memset(&layout, 0, sizeof(layout));
+            layout.bytesPerRow = w * 4u;
+            layout.rowsPerImage = h;
+            ext.width = w;
+            ext.height = h;
+            ext.depthOrArrayLayers = 1;
+            wgpuQueueWriteTexture(ctx->queue, &dst, pixels, len, &layout, &ext);
+        }
+    }
+
+    {
+        float inv = 1.0f / (float)NPL_UI_IMG_ATLAS_SIZE;
+        float cx = (float)((cell % NPL_UI_IMG_ATLAS_GRID) * NPL_UI_IMG_ATLAS_CELL + 1);
+        float cy = (float)((cell / NPL_UI_IMG_ATLAS_GRID) * NPL_UI_IMG_ATLAS_CELL + 1);
+        float su0 = *u0, sv0 = *v0, su1 = *u1, sv1 = *v1;
+        *u0 = (cx + su0 * (float)w) * inv;
+        *v0 = (cy + sv0 * (float)h) * inv;
+        *u1 = (cx + su1 * (float)w) * inv;
+        *v1 = (cy + sv1 * (float)h) * inv;
+    }
+    return 1;
+}
+
 static int ensure_image_bind_group(NplUiGpuContext *ctx, uint32_t id,
                                    WGPUBindGroup *out_bg)
 {
@@ -78,7 +201,39 @@ static int ensure_image_bind_group(NplUiGpuContext *ctx, uint32_t id,
     const uint8_t *pixels = NULL;
     size_t len = 0;
 
-    if (!ctx || !out_bg || id == 0 || id >= NPL_UI_MAX_IMAGE_RESOURCES) return -1;
+    if (!ctx || !out_bg) return -1;
+    /* id == 0 is the shared 2048x2048 thumbnail/cover atlas */
+    if (id == 0) {
+        if (!ctx->img_atlas_view || !ctx->glyph_buf || !ctx->atlas_sampler) return -1;
+        if (!ctx->img_atlas_bg || ctx->img_atlas_bg_buf != ctx->glyph_buf ||
+            ctx->img_atlas_bg_cap != ctx->glyph_buf_cap) {
+            WGPUBindGroupEntry entries[4];
+            WGPUBindGroupDescriptor bgd;
+            if (ctx->img_atlas_bg) wgpuBindGroupRelease(ctx->img_atlas_bg);
+            memset(entries, 0, sizeof(entries));
+            entries[0].binding = 0;
+            entries[0].buffer = ctx->uniform_buf;
+            entries[0].size = sizeof(WgpuUniforms);
+            entries[1].binding = 1;
+            entries[1].buffer = ctx->glyph_buf;
+            entries[1].size = ctx->glyph_buf_cap;
+            entries[2].binding = 2;
+            entries[2].textureView = ctx->img_atlas_view;
+            entries[3].binding = 3;
+            entries[3].sampler = ctx->atlas_sampler;
+            memset(&bgd, 0, sizeof(bgd));
+            bgd.layout = ctx->glyph_bgl;
+            bgd.entryCount = 4;
+            bgd.entries = entries;
+            ctx->img_atlas_bg = wgpuDeviceCreateBindGroup(ctx->device, &bgd);
+            if (!ctx->img_atlas_bg) return -1;
+            ctx->img_atlas_bg_buf = ctx->glyph_buf;
+            ctx->img_atlas_bg_cap = ctx->glyph_buf_cap;
+        }
+        *out_bg = ctx->img_atlas_bg;
+        return 0;
+    }
+    if (id >= NPL_UI_MAX_IMAGE_RESOURCES) return -1;
     if (!npl_ui_image_get_gen((int32_t)id, &w, &h, &pixels, &len, &gen)) return -1;
     slot = &ctx->images[id];
 
@@ -170,6 +325,9 @@ int npl_ui_gpu_ensure_atlas(NplUiGpuContext *ctx, uint32_t w, uint32_t h)
     WGPUTextureDescriptor td;
     if (ctx->atlas_tex && ctx->atlas_w == w && ctx->atlas_h == h) return 0;
 
+    if (ctx->img_atlas_bg) wgpuBindGroupRelease(ctx->img_atlas_bg);
+    if (ctx->img_atlas_view) wgpuTextureViewRelease(ctx->img_atlas_view);
+    if (ctx->img_atlas_tex) wgpuTextureRelease(ctx->img_atlas_tex);
     if (ctx->atlas_view) wgpuTextureViewRelease(ctx->atlas_view);
     if (ctx->atlas_tex) wgpuTextureRelease(ctx->atlas_tex);
     if (ctx->glyph_bg) {
@@ -282,6 +440,9 @@ static void wgpu_destroy_ctx(NplUiGpuContext *ctx)
             if (ctx->images[ii].tex) wgpuTextureRelease(ctx->images[ii].tex);
         }
     }
+    if (ctx->img_atlas_bg) wgpuBindGroupRelease(ctx->img_atlas_bg);
+    if (ctx->img_atlas_view) wgpuTextureViewRelease(ctx->img_atlas_view);
+    if (ctx->img_atlas_tex) wgpuTextureRelease(ctx->img_atlas_tex);
     if (ctx->atlas_view) wgpuTextureViewRelease(ctx->atlas_view);
     if (ctx->atlas_tex) wgpuTextureRelease(ctx->atlas_tex);
     if (ctx->offscreen_view) wgpuTextureViewRelease(ctx->offscreen_view);
@@ -479,26 +640,38 @@ static int wgpu_resize(NplUiGpuContext *ctx, uint32_t w, uint32_t h)
     return create_offscreen_target(ctx, w, h);
 }
 
-static int wgpu_upload_atlas(NplUiGpuContext *ctx, const uint8_t *rgba_pixels,
-                             uint32_t w, uint32_t h)
+static int wgpu_upload_atlas_rows(NplUiGpuContext *ctx, const uint8_t *rgba_pixels,
+                                  uint32_t w, uint32_t h,
+                                  uint32_t y0, uint32_t row_count)
 {
     WGPUTexelCopyTextureInfo dst;
     WGPUTexelCopyBufferLayout layout;
     WGPUExtent3D ext;
     if (!ctx || !rgba_pixels || w == 0 || h == 0) return -1;
     if (npl_ui_gpu_ensure_atlas(ctx, w, h) != 0) return -1;
+    if (y0 >= h || row_count == 0) return 0;
+    if (y0 + row_count > h) row_count = h - y0;
 
     memset(&dst, 0, sizeof(dst));
     dst.texture = ctx->atlas_tex;
+    dst.origin.y = y0;
     memset(&layout, 0, sizeof(layout));
     layout.bytesPerRow = w * 4;
-    layout.rowsPerImage = h;
+    layout.rowsPerImage = row_count;
     ext.width = w;
-    ext.height = h;
+    ext.height = row_count;
     ext.depthOrArrayLayers = 1;
-    wgpuQueueWriteTexture(ctx->queue, &dst, rgba_pixels, (size_t)w * h * 4,
+    wgpuQueueWriteTexture(ctx->queue, &dst,
+                          rgba_pixels + (size_t)y0 * w * 4,
+                          (size_t)w * row_count * 4,
                           &layout, &ext);
     return 0;
+}
+
+static int wgpu_upload_atlas(NplUiGpuContext *ctx, const uint8_t *rgba_pixels,
+                             uint32_t w, uint32_t h)
+{
+    return wgpu_upload_atlas_rows(ctx, rgba_pixels, w, h, 0, h);
 }
 
 
@@ -746,9 +919,13 @@ static int wgpu_submit_frame(NplUiGpuContext *ctx, const uint8_t *cmd_bytes,
                 }
             }
         }
-        /* Drive wgpu-core deferred reclamation so staging belts, completed
-         * Metal command buffers, and released bind groups do not accumulate. */
-        wgpuDevicePoll(ctx->device, 0, NULL);
+        /* Drive wgpu-core deferred reclamation so DX12/Metal staging belts,
+         * command allocators, and released bind groups do not accumulate.
+         * Blocking poll every 8th frame guarantees completed GPU work is freed. */
+        {
+            static uint32_t poll_tick = 0;
+            wgpuDevicePoll(ctx->device, ((++poll_tick & 7u) == 0u) ? 1 : 0, NULL);
+        }
     } else {
         wgpuDevicePoll(ctx->device, 1, NULL);
     }
@@ -840,6 +1017,7 @@ static const NplUiGpuBackend g_wgpu_backend = {
     wgpu_destroy_ctx,
     wgpu_resize,
     wgpu_upload_atlas,
+    wgpu_upload_atlas_rows,
     wgpu_submit_frame,
     wgpu_readback_rgba
 };

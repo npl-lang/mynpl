@@ -17,7 +17,8 @@
           (npl fs)
           (npl http)
           (npl ui async)
-          (npl ui music qrcode))
+          (npl ui music qrcode)
+          (npl thread virtual))
   (begin
     (define cache-dirs-ready? #f)
     (define cache-root-cached #f)
@@ -119,12 +120,17 @@
             (ui-spawn-async
               (lambda ()
                 (guard (exn (else #f))
-                  (let* ((hdrs (list (cons "User-Agent"
-                                           "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36")))
-                         (resp (http-get url hdrs)))
-                    (if (and resp (= (http-response-status resp) 200))
-                        (let ((body (http-response-body resp)))
-                          (if (and (bytevector? body) (>= (bytevector-length body) 16384))
-                              (write-file-bytes-atomic! path body)))))))
+                  ;; Defer 3s so caching never competes with initial stream startup
+                  (virtual-thread-sleep! 3.0)
+                  (if (not (file-exists? path))
+                      (let* ((hdrs (list (cons "User-Agent"
+                                               "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36")))
+                             (resp (http-get url hdrs)))
+                        (if (and resp (= (http-response-status resp) 200))
+                            (let ((body (http-response-body resp)))
+                              (if (and (bytevector? body)
+                                       (>= (bytevector-length body) 16384)
+                                       (<= (bytevector-length body) (* 16 1024 1024)))
+                                  (write-file-bytes-atomic! path body))))))))
               #f))))
 ))

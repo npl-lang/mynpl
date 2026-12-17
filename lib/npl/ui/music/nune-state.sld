@@ -205,6 +205,33 @@
 
     (define COVER-CACHE-MAX 80)
     (define user-sync-seq 0)
+    (define cover-job-queue '())
+    (define cover-workers-active 0)
+    (define COVER-MAX-WORKERS 2)
+
+    (define (pump-cover-workers! app)
+      (let loop ()
+        (if (and (< cover-workers-active COVER-MAX-WORKERS)
+                 (pair? cover-job-queue))
+            (let ((job (car cover-job-queue)))
+              (set! cover-job-queue (cdr cover-job-queue))
+              (set! cover-workers-active (+ cover-workers-active 1))
+              (ui-spawn-async
+                (lambda ()
+                  (let* ((url (car job))
+                         (sig (cdr job))
+                         (bytes (nune-cache-cover-bytes url 140 ncm-fetch-cover-bytes))
+                         (cid (if bytes (ui-media-decode-image bytes 140 140) -1)))
+                    (ui-enqueue-main!
+                      (lambda ()
+                        (set! cover-workers-active (max 0 (- cover-workers-active 1)))
+                        (if (> cid 0)
+                            (if (assoc url (nune-app-cover-cache app))
+                                (signal-set! sig cid)
+                                (ui-image-destroy cid)))
+                        (pump-cover-workers! app)))))
+                #f)
+              (loop)))))
 
     (define (make-nune-app initial-view initial-dark? live-fetch?)
       (let* ((init-tracks (ncm-demo-tracks))
@@ -322,17 +349,9 @@
                   (nune-app-cover-cache-set! app (cons (cons url sig) (nune-app-cover-cache app)))
                   (cover-cache-evict-if-needed! app)
                   (if (and (nune-app-live-fetch? app) (ui-media-available?))
-                      (ui-spawn-async
-                        (lambda ()
-                          (let* ((bytes (nune-cache-cover-bytes url 140 ncm-fetch-cover-bytes))
-                                 (cid (if bytes (ui-media-decode-image bytes 140 140) -1)))
-                            (if (> cid 0)
-                                (ui-enqueue-main!
-                                  (lambda ()
-                                    (if (assoc url (nune-app-cover-cache app))
-                                        (signal-set! sig cid)
-                                        (ui-image-destroy cid)))))))
-                        #f))
+                      (begin
+                        (set! cover-job-queue (append cover-job-queue (list (cons url sig))))
+                        (pump-cover-workers! app)))
                   sig)))))
 
     ;; ---- Navigation & Playback Engine ---------------------------------
@@ -865,9 +884,14 @@
               (lambda ()
                 (let loop ((tick 0))
                   (let* ((h (nune-app-audio-handle app))
-                         (is-pl (untrack (lambda () (signal-get (nune-app-playing-sig app))))))
-                    ;; Idle-safe: 250ms sleep when paused/stopped -> 0% idle GPU repaints!
-                    (virtual-thread-sleep! (if (and (> h 0) is-pl) 0.06 0.25))
+                         (is-pl (untrack (lambda () (signal-get (nune-app-playing-sig app)))))
+                         (cur-view (untrack (lambda () (signal-get (nune-app-view-sig app)))))
+                         (viz-visible? (or (eq? cur-view 'nowplaying) (eq? cur-view 'quickplay))))
+                    ;; Adaptive cadence: 12Hz on visualizer views, 4Hz on browse views, idle when paused
+                    (virtual-thread-sleep!
+                      (cond ((and (> h 0) is-pl viz-visible?) 0.08)
+                            ((and (> h 0) is-pl) 0.25)
+                            (else 0.35)))
                     (if (> h 0)
                         (ui-enqueue-main!
                           (lambda ()
@@ -880,12 +904,13 @@
                                         (dur (bv-ref-f32-le bv 12)))
                                     (if (or pl ended
                                             (not (eq? pl (untrack (lambda () (signal-get (nune-app-playing-sig app)))))))
-                                        (let ((spec (make-vector 16 0.0)))
-                                          (let sloop ((i 0))
-                                            (if (< i 16)
-                                                (begin
-                                                  (vector-set! spec i (bv-ref-f32-le bv (+ 20 (* i 4))))
-                                                  (sloop (+ i 1)))))
+                                        (let ((spec (if (and pl viz-visible?) (make-vector 16 0.0) #f)))
+                                          (if spec
+                                              (let sloop ((i 0))
+                                                (if (< i 16)
+                                                    (begin
+                                                      (vector-set! spec i (bv-ref-f32-le bv (+ 20 (* i 4))))
+                                                      (sloop (+ i 1))))))
                                           (batch
                                             (lambda ()
                                               (signal-set! (nune-app-playing-sig app) pl)
@@ -894,7 +919,7 @@
                                                 (if (not (= pi (untrack (lambda () (signal-get (nune-app-pos-sec-int-sig app))))))
                                                     (signal-set! (nune-app-pos-sec-int-sig app) pi)))
                                               (if (> dur 1.0) (signal-set! (nune-app-dur-sec-sig app) dur))
-                                              (if pl (signal-set! (nune-app-spectrum-sig app) spec))))))
+                                              (if spec (signal-set! (nune-app-spectrum-sig app) spec))))))
                                     (if (and pl (= (modulo tick 80) 0))
                                         (nune-save-state! app))
                                     (if ended

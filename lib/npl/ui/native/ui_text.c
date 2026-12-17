@@ -862,13 +862,32 @@ int npl_ui_text_missing_glyphs(const char *utf8, size_t len, int family)
 
 int npl_ui_text_sync_atlas(NplUiGpuContext *gpu,
                            const NplUiGpuBackend *backend,
-                           uint64_t *synced_version)
+                           uint64_t *synced_version,
+                           uint32_t *synced_y)
 {
+    uint32_t y0, y1, rows;
+    int rc;
     if (!gpu || !backend || !backend->upload_atlas) return 0;
     if (!g_atlas.initialized || g_atlas.version == 0) return 0;
     if (synced_version && *synced_version == g_atlas.version) return 0;
-    if (backend->upload_atlas(gpu, g_atlas.pixels, ATLAS_SIZE, ATLAS_SIZE) == 0) {
+
+    y1 = g_atlas.shelf_y + g_atlas.shelf_h + 2u;
+    if (y1 > ATLAS_SIZE) y1 = ATLAS_SIZE;
+    if (y1 < 16u) y1 = 16u;
+
+    y0 = (synced_y && *synced_version != 0 && *synced_y < y1 && *synced_y <= g_atlas.shelf_y)
+             ? *synced_y
+             : 0u;
+    rows = y1 - y0;
+
+    if (backend->upload_atlas_rows) {
+        rc = backend->upload_atlas_rows(gpu, g_atlas.pixels, ATLAS_SIZE, ATLAS_SIZE, y0, rows);
+    } else {
+        rc = backend->upload_atlas(gpu, g_atlas.pixels, ATLAS_SIZE, ATLAS_SIZE);
+    }
+    if (rc == 0) {
         if (synced_version) *synced_version = g_atlas.version;
+        if (synced_y) *synced_y = g_atlas.shelf_y;
         return 0;
     }
     return -1;

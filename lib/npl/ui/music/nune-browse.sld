@@ -121,22 +121,27 @@
                           (lambda () (nune-open-album! app (ncm-track-album-id tr) (ncm-track-album tr)
                                                        (ncm-track-artist-id tr) (ncm-track-artist tr)
                                                        (ncm-track-cover-url tr)))))))
-           (box (direction row align center gap 6 flex-shrink 0)
+           (box (direction row align center gap 4 flex-shrink 0)
              ,(pressable
                 (lambda (_) (nune-toggle-like! app tr))
                 (lambda (h _a _f)
                   `(box (width 22 height 22 align center justify center
                          bg ,(lambda () (if (signal-get h) (zune-color dark-sig 'hover) 0)))
-                     ,(ui-show (make-computed (lambda () (nune-track-liked? app (ncm-track-id tr))))
-                        (lambda () (lucide-icon 'heart-filled 13 ZUNE-MAGENTA)))
-                     ,(ui-show (make-computed (lambda () (not (nune-track-liked? app (ncm-track-id tr)))))
-                        (lambda () (lucide-icon 'heart 13 (lambda () (zune-color dark-sig 'subtle))))))))
+                     (text (font-size 13.0 wrap none
+                            color ,(lambda ()
+                                     (if (nune-track-liked? app (ncm-track-id tr))
+                                         ZUNE-MAGENTA
+                                         (zune-color dark-sig 'subtle))))
+                           ,(lambda ()
+                              (if (nune-track-liked? app (ncm-track-id tr)) "♥" "♡"))))))
              ,(pressable
                 (lambda (_) (signal-set! (nune-app-add-pl-track-sig app) tr))
                 (lambda (h _a _f)
                   `(box (width 22 height 22 align center justify center
                          bg ,(lambda () (if (signal-get h) (zune-color dark-sig 'hover) 0)))
-                     ,(lucide-icon 'plus 13 (lambda () (if (signal-get h) ZUNE-ORANGE (zune-color dark-sig 'subtle)))))))
+                     (text (font-size 14.0 weight 700 wrap none
+                            color ,(lambda () (if (signal-get h) ZUNE-ORANGE (zune-color dark-sig 'subtle))))
+                           "+"))))
              (text (font-size ,link-sz wrap none color ,(lambda () (zune-color dark-sig 'muted)))
                    ,(ncm-format-ms (ncm-track-duration-ms tr)))))))
 

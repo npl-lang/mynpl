@@ -76,9 +76,14 @@ typedef struct {
     size_t bg_glyph_cap;
     uint32_t gen;
     uint32_t w, h;
+    int16_t atlas_cell; /* 0 = standalone, 1..144 = packed in shared image atlas */
 } NplUiImageGpu;
 
 #define NPL_UI_MAX_IMAGE_RESOURCES 512
+#define NPL_UI_IMG_ATLAS_SIZE 2048
+#define NPL_UI_IMG_ATLAS_CELL 168
+#define NPL_UI_IMG_ATLAS_GRID 12
+#define NPL_UI_IMG_ATLAS_CAP  (NPL_UI_IMG_ATLAS_GRID * NPL_UI_IMG_ATLAS_GRID)
 
 struct NplUiGpuContext {
     WGPUInstance instance;
@@ -148,8 +153,15 @@ struct NplUiGpuContext {
     uint32_t atlas_h;
 
     /* Persistent per-context GPU resources for CMD_IMAGE (ids are registry
-     * keys; id 0 is unused). */
+     * keys; id 0 is the shared 2048x2048 thumbnail/cover atlas). */
     NplUiImageGpu images[NPL_UI_MAX_IMAGE_RESOURCES];
+    WGPUTexture img_atlas_tex;
+    WGPUTextureView img_atlas_view;
+    WGPUBindGroup img_atlas_bg;
+    WGPUBuffer img_atlas_bg_buf;
+    size_t img_atlas_bg_cap;
+    uint32_t img_atlas_owner[NPL_UI_IMG_ATLAS_CAP];
+    uint32_t img_atlas_next;
 
     /* CPU scratch arrays reused across frames (zero per-frame malloc) */
     NplUiQuadInstance *quads;
@@ -202,6 +214,8 @@ int npl_ui_gpu_create_pipelines(NplUiGpuContext *ctx);
 WGPUShaderModule npl_ui_gpu_create_module(WGPUDevice device, const char *code,
                                           const char *label);
 int npl_ui_gpu_ensure_atlas(NplUiGpuContext *ctx, uint32_t w, uint32_t h);
+int npl_ui_gpu_pack_atlas_image(NplUiGpuContext *ctx, uint32_t id,
+                                float *u0, float *v0, float *u1, float *v1);
 int npl_ui_gpu_parse_draw_cmds(NplUiGpuContext *ctx, const uint8_t *bytes,
                                size_t len, float clear_rgba[4]);
 int npl_ui_gpu_glass_ensure(NplUiGpuContext *ctx, uint32_t w, uint32_t h);

@@ -200,8 +200,15 @@ int npl_ui_gpu_parse_draw_cmds(NplUiGpuContext *ctx, const uint8_t *bytes,
                 ii.clip_w = -1.0f;
                 ii.clip_h = -1.0f;
             }
-            if (push_image_batch(ctx, (uint32_t)ctx->glyphs_len,
-                                 wi.texture_id) != 0) return -1;
+            {
+                uint32_t batch_id = wi.texture_id;
+                if (npl_ui_gpu_pack_atlas_image(ctx, wi.texture_id,
+                                                &ii.u0, &ii.v0, &ii.u1, &ii.v1)) {
+                    batch_id = 0;
+                }
+                if (push_image_batch(ctx, (uint32_t)ctx->glyphs_len,
+                                     batch_id) != 0) return -1;
+            }
             ctx->glyphs[ctx->glyphs_len++] = ii;
         } else if (op == NPL_UI_CMD_GLASS) {
             NplUiGlassWire wg;

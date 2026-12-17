@@ -251,6 +251,9 @@ typedef struct {
     int (*resize)(NplUiGpuContext *ctx, uint32_t width, uint32_t height);
     int (*upload_atlas)(NplUiGpuContext *ctx, const uint8_t *rgba_pixels,
                         uint32_t width, uint32_t height);
+    int (*upload_atlas_rows)(NplUiGpuContext *ctx, const uint8_t *rgba_pixels,
+                             uint32_t width, uint32_t height,
+                             uint32_t y0, uint32_t row_count);
     int (*submit_frame)(NplUiGpuContext *ctx, const uint8_t *cmd_bytes,
                         size_t cmd_len, float logical_w, float logical_h,
                         float scale);
@@ -338,6 +341,7 @@ typedef struct {
     NplUiGpuContext *gpu;
     const NplUiGpuBackend *backend;
     uint64_t atlas_version;
+    uint32_t atlas_synced_y;
     NplUiEventQueue eq;
 } NplUiWindowSlot;
 
@@ -522,7 +526,8 @@ void npl_ui_text_frame_begin(void);
 void npl_ui_text_frame_end(void);
 int npl_ui_text_sync_atlas(NplUiGpuContext *gpu,
                            const NplUiGpuBackend *backend,
-                           uint64_t *synced_version);
+                           uint64_t *synced_version,
+                           uint32_t *synced_y);
 
 
 /* 5-band parametric biquad Equalizer (ui_eq.c). */

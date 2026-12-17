@@ -1099,7 +1099,7 @@ void npl_ui_scene_live_resize_cb(void *userdata, int phys_w, int phys_h,
 #ifdef __APPLE__
         void *arp = npl_ui_platform_autorelease_push();
 #endif
-        npl_ui_text_sync_atlas(slot->gpu, slot->backend, &slot->atlas_version);
+        npl_ui_text_sync_atlas(slot->gpu, slot->backend, &slot->atlas_version, &slot->atlas_synced_y);
         slot->backend->submit_frame(slot->gpu, g_live_draw, (size_t)n,
                                     lw, lh, scale);
 #ifdef __APPLE__
