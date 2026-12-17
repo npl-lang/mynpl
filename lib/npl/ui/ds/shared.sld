@@ -202,14 +202,18 @@
               node)))))
 
     ;; Hover-activated tooltip wrapper rendered in a top-layer floating portal.
+    ;; Preserves all existing event handlers on trigger-vnode.
     (define (ds-tooltip-wrap trigger-vnode tip-text bg-fn fg-fn radius corner-style-sym)
       (let ((hover-sig (make-signal #f)))
         (anchored-overlay hover-sig
           (lambda (_open _toggle!)
-            (pressable #f
-              (lambda (h a f)
-                (create-effect (lambda () (signal-set! hover-sig (signal-get h))))
-                trigger-vnode)))
+            (let* ((node (mount-vnode trigger-vnode))
+                   (prev-hov (node-prop-ref node 'on-hover-change #f)))
+              (node-prop-set! node 'on-hover-change
+                (lambda (h)
+                  (signal-set! hover-sig h)
+                  (if prev-hov (prev-hov h))))
+              node))
           (lambda (_close!)
             `(box (padding (4 8) radius ,radius corner-style ,corner-style-sym
                    bg ,bg-fn shadow-color #x00000055 shadow-blur 8.0 shadow-oy 2.0)
@@ -226,17 +230,24 @@
           (lambda (close!)
             (panel-fn close!))
           'bottom-start 6.0 #t)))
-    ;; Accepts either a text-buffer or a string signal and returns a text-buffer.
+    ;; Accepts either a text-buffer or a string signal and returns a text-buffer
+    ;; with bidirectional synchronization (buffer <-> signal).
     (define (ds-ensure-text-buffer x)
       (if (text-buffer? x)
           x
-          (let ((buf (make-text-buffer (if (signal? x) (signal-get x) ""))))
+          (let ((buf (make-text-buffer (if (signal? x) (untrack (lambda () (signal-get x))) ""))))
             (if (signal? x)
-                (create-effect
-                  (lambda ()
-                    (let ((t (text-buffer-text buf)))
-                      (if (not (equal? t (signal-get x)))
-                          (signal-set! x t))))))
+                (begin
+                  (create-effect
+                    (lambda ()
+                      (let ((t (text-buffer-text buf)))
+                        (if (not (equal? t (untrack (lambda () (signal-get x)))))
+                            (signal-set! x t)))))
+                  (create-effect
+                    (lambda ()
+                      (let ((v (signal-get x)))
+                        (if (and (string? v) (not (equal? v (untrack (lambda () (text-buffer-text buf))))))
+                            (text-buffer-set! buf v)))))))
             buf)))
 
     ;; Headless radio list backed by (npl ui primitives) radio-group.

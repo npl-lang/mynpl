@@ -52,16 +52,30 @@
             (reverse acc)
             (loop (cdr ys) (- k 1) (cons (car ys) acc)))))
 
-    ;; Save playback snapshot (capped to 100 queue tracks for fast startup)
+    (define (slice-window xs start count)
+      (let drop ((ys xs) (k start))
+        (if (or (null? ys) (<= k 0))
+            (take-at-most ys count)
+            (drop (cdr ys) (- k 1)))))
+
+    ;; Save playback snapshot: keeps a 100-track window guaranteed to include
+    ;; the active track, with idx stored relative to that window.
     (define (nune-save-playback! queue queue-name idx pos-sec vol shuffle? repeat eq-vec viz-mode dark?)
       (guard (exn (else #f))
-        (let ((path (playback-file-path))
-              (q-data (map track->datum (take-at-most queue 100))))
+        (let* ((path (playback-file-path))
+               (n (length queue))
+               (safe-idx (if (> n 0) (max 0 (min (- n 1) idx)) 0))
+               (win-size 100)
+               (start (if (<= n win-size)
+                          0
+                          (max 0 (min (- n win-size) (- safe-idx 25)))))
+               (rel-idx (- safe-idx start))
+               (q-data (map track->datum (slice-window queue start win-size))))
           (call-with-output-file path
             (lambda (port)
               (write (list 'nune-playback-v1
                            queue-name
-                           idx
+                           rel-idx
                            pos-sec
                            vol
                            shuffle?

@@ -388,7 +388,7 @@
                      ,(zune-scroll-box dark-sig (lambda () (max 140.0 (- (nune-body-h) 96.0))) 0
                         (ui-for
                           (make-computed (lambda () (chunk-rows (signal-get filtered-albums) 2)))
-                          (lambda (row) (list-ref (car row) 1))
+                          (lambda (row) (map (lambda (x) (list-ref x 1)) row))
                           (lambda (row-sig)
                             (let ((row (untrack (lambda () (signal-get row-sig)))))
                               `(box (direction row flex-shrink 0 gap 10 margin (0 0 10 0))
@@ -412,7 +412,7 @@
                 (zune-scroll-box dark-sig (lambda () (max 140.0 (- (nune-body-h) 68.0))) 0
                   (ui-for
                     (make-computed (lambda () (chunk-rows (signal-get unique-artists) 5)))
-                    (lambda (row) (list-ref (car row) 1))
+                    (lambda (row) (map (lambda (x) (list-ref x 1)) row))
                     (lambda (row-sig)
                       (let ((row (untrack (lambda () (signal-get row-sig)))))
                         `(box (direction row flex-shrink 0 gap 12 margin (0 0 12 0))
@@ -424,7 +424,7 @@
                 (zune-scroll-box dark-sig (lambda () (max 140.0 (- (nune-body-h) 68.0))) 0
                   (ui-for
                     (make-computed (lambda () (chunk-rows (signal-get unique-albums) 6)))
-                    (lambda (row) (list-ref (car row) 1))
+                    (lambda (row) (map (lambda (x) (list-ref x 1)) row))
                     (lambda (row-sig)
                       (let ((row (untrack (lambda () (signal-get row-sig)))))
                         `(box (direction row flex-shrink 0 gap 14 margin (0 0 14 0))
@@ -461,7 +461,7 @@
                                     (index-tracks (signal-get tracks-sig)
                                                   (signal-get (nune-app-tracks-limit-sig app)))
                                     2)))
-                              (lambda (row) (ncm-track-id (cdr (car row))))
+                              (lambda (row) (map (lambda (pr) (ncm-track-id (cdr pr))) row))
                               (lambda (row-sig)
                                 (let ((row (untrack (lambda () (signal-get row-sig)))))
                                   `(box (direction row flex-shrink 0 gap 16)
@@ -482,7 +482,7 @@
                                "登录网易云账号后，将自动同步你的个人歌单与收藏歌单"))))
                   (ui-for
                     (make-computed (lambda () (chunk-rows (signal-get (nune-app-user-playlists-sig app)) 5)))
-                    (lambda (row) (list-ref (car row) 0))
+                    (lambda (row) (map (lambda (x) (list-ref x 0)) row))
                     (lambda (row-sig)
                       (let ((row (untrack (lambda () (signal-get row-sig)))))
                         `(box (direction row flex-shrink 0 gap 14 margin (0 0 14 0))
@@ -519,7 +519,7 @@
                              "登录后显示你关注的网易云艺人")))
                   (ui-for
                     (make-computed (lambda () (chunk-rows (signal-get (nune-app-sub-artists-sig app)) 5)))
-                    (lambda (row) (list-ref (car row) 0))
+                    (lambda (row) (map (lambda (x) (list-ref x 0)) row))
                     (lambda (row-sig)
                       (let ((row (untrack (lambda () (signal-get row-sig)))))
                         `(box (direction row flex-shrink 0 gap 12)
@@ -532,7 +532,7 @@
                              "登录后显示你收藏的专辑")))
                   (ui-for
                     (make-computed (lambda () (chunk-rows (signal-get (nune-app-sub-albums-sig app)) 5)))
-                    (lambda (row) (list-ref (car row) 0))
+                    (lambda (row) (map (lambda (x) (list-ref x 0)) row))
                     (lambda (row-sig)
                       (let ((row (untrack (lambda () (signal-get row-sig)))))
                         `(box (direction row flex-shrink 0 gap 14)

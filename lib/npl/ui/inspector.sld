@@ -520,15 +520,27 @@
              ,(dt-tab-btn "State & Events" (lambda () (eq? (signal-get subtab-sig) 'events))
                           (lambda () (signal-set! subtab-sig 'events))))
 
-           ;; Selected Node Inspector Details (scrollable)
+           ;; Selected Node Inspector Details (scrollable; rebuilds on sel-sig OR rev-sig)
            ,(dt-scroll-box detail-h 3
-              (ui-show (make-computed (lambda () (> (signal-get sel-sig) 0)))
-                (lambda ()
-                  (let* ((id (untrack (lambda () (signal-get sel-sig))))
+              (ui-for
+                (make-computed
+                  (lambda ()
+                    (list (cons (signal-get sel-sig)
+                                (signal-get (devtools-rev-sig dt))))))
+                (lambda (k) k)
+                (lambda (k-sig)
+                  (let* ((k (untrack (lambda () (signal-get k-sig))))
+                         (id (car k))
                          (root (root-getter))
-                         (node (and root (inspector-find-node-by-id root id))))
-                    (if (not node)
-                        `(text (font-size 11.0 padding (8 10) color ,DT-MUTED) "Node no longer mounted.")
+                         (node (and root (> id 0) (inspector-find-node-by-id root id))))
+                    (cond
+                      ((<= id 0)
+                       `(box (padding (16 12) flex-shrink 0 devtools-ignore #t)
+                          (text (font-size 11.5 color ,DT-MUTED)
+                                "点击上方节点或点击工具栏 Pick 拾取页面元素")))
+                      ((not node)
+                       `(text (font-size 11.0 padding (8 10) color ,DT-MUTED) "Node no longer mounted."))
+                      (else
                         (let* ((parts (inspector-classify-props node))
                                (layout-rows (list-ref parts 0))
                                (style-rows  (list-ref parts 1))
@@ -550,11 +562,7 @@
                                 (lambda ()
                                   `(box (direction column flex-shrink 0 gap 2 devtools-ignore #t)
                                      ,(dt-section-header "STATE & EVENT HANDLERS")
-                                     ,@(map dt-prop-row event-rows)))))))))
-                (lambda ()
-                  `(box (padding (16 12) flex-shrink 0 devtools-ignore #t)
-                     (text (font-size 11.5 color ,DT-MUTED)
-                           "点击上方节点或点击工具栏 Pick 拾取页面元素"))))))))
+                                     ,@(map dt-prop-row event-rows)))))))))))))))
 
     ;; 4. Issues Tab (Live Automatic Diagnostics)
     (define (build-issues-tab dt root-getter body-h)

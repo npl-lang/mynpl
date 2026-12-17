@@ -159,41 +159,46 @@
                                    12 (lambda () (theme-token 'text-muted)))))))
                (box (height 2 bg ,(lambda () (theme-token 'border))))))
           (lambda (close!)
-            `(box (direction column min-width 200 padding 4 radius 4.0
-                   bg ,(lambda () (theme-token 'surface-elevated))
-                   border-width 1.0 border-color ,(lambda () (theme-token 'border))
-                   shadow-color #x00000055 shadow-blur 12.0 shadow-oy 4.0)
-               ,@(let ((q (signal-get query-sig)))
-                   (let ((filtered
+            (let ((filtered-sig
+                    (make-computed
+                      (lambda ()
+                        (let ((q (signal-get query-sig)))
                           (let loop ((r options) (acc '()))
                             (if (null? r)
                                 (reverse acc)
                                 (if (ds-string-contains-ci? (car r) q)
                                     (loop (cdr r) (cons (car r) acc))
-                                    (loop (cdr r) acc))))))
-                     (if (null? filtered)
-                         (list `(box (padding (6 8))
-                                  (text (font-size 12.0 color ,(lambda () (theme-token 'text-muted)))
-                                        "No matching options")))
-                         (map (lambda (opt)
-                                (pressable
-                                  (lambda (_)
-                                    (signal-set! selected-sig opt)
-                                    (signal-set! query-sig opt)
-                                    (close!))
-                                  (lambda (h a f)
-                                    `(box (direction row align center justify space-between
-                                           height 30 padding (0 8) radius 4.0
-                                           bg ,(lambda ()
-                                                 (if (signal-get h) (theme-token 'surface-hover) 0)))
-                                       (text (font-size 13.0 wrap none
-                                              color ,(lambda () (theme-token 'text)))
-                                             ,opt)
-                                       ,(ui-show (make-computed
-                                                   (lambda () (equal? (signal-get selected-sig) opt)))
-                                          (lambda ()
-                                            (ui-icon 5 12 (lambda () (theme-token 'brand-fg)))))))))
-                              filtered)))))))))
+                                    (loop (cdr r) acc)))))))))
+              `(box (direction column min-width 200 padding 4 radius 4.0
+                     bg ,(lambda () (theme-token 'surface-elevated))
+                     border-width 1.0 border-color ,(lambda () (theme-token 'border))
+                     shadow-color #x00000055 shadow-blur 12.0 shadow-oy 4.0)
+                 ,(ui-show (make-computed (lambda () (null? (signal-get filtered-sig))))
+                    (lambda ()
+                      `(box (padding (6 8))
+                         (text (font-size 12.0 color ,(lambda () (theme-token 'text-muted)))
+                               "No matching options"))))
+                 ,(ui-for filtered-sig
+                    (lambda (opt) opt)
+                    (lambda (opt-sig)
+                      (let ((opt (untrack (lambda () (signal-get opt-sig)))))
+                        (pressable
+                          (lambda (_)
+                            (signal-set! selected-sig opt)
+                            (signal-set! query-sig opt)
+                            (close!))
+                          (lambda (h a f)
+                            `(box (direction row align center justify space-between
+                                   height 30 padding (0 8) radius 4.0
+                                   bg ,(lambda ()
+                                         (if (signal-get h) (theme-token 'surface-hover) 0)))
+                               (text (font-size 13.0 wrap none
+                                      color ,(lambda () (theme-token 'text)))
+                                     ,opt)
+                               ,(ui-show (make-computed
+                                           (lambda () (equal? (signal-get selected-sig) opt)))
+                                  (lambda ()
+                                    (ui-icon 5 12 (lambda () (theme-token 'brand-fg)))))))))))))))))
 
     ;; ---- Fluent 2 DataGrid (Sortable columns + Row selection) --------
     (define (fluent-data-grid headers rows sort-col-sig sort-asc-sig selected-rows-sig)
@@ -263,35 +268,39 @@
                                              (ui-icon (lambda () (if (signal-get sort-asc-sig) 2 3))
                                                       11 (lambda () (theme-token 'brand-fg)))))))))
                              acc))))))
-         ;; Data rows (reactive to sort-col-sig & sort-asc-sig via keyed list)
-         ,@(map (lambda (entry)
-                  (let ((orig-idx (car entry))
-                        (cells (cdr entry)))
-                    (pressable
-                      (lambda (_) (toggle-row! orig-idx))
-                      (lambda (h a f)
-                        (let ((sel? (lambda () (and (memv orig-idx (signal-get selected-rows-sig)) #t))))
-                          `(box (direction row align center height 32 padding (0 12) gap 10
-                                 bg ,(lambda ()
-                                       (cond
-                                         ((sel?) (theme-token 'brand-tint))
-                                         ((signal-get h) (theme-token 'surface-hover))
-                                         (else 0)))
-                                 border-width 1.0 border-color ,(lambda () (theme-token 'border-subtle)))
-                             (box (width 16 height 16 flex-shrink 0 radius 2.0 align center justify center
-                                   bg ,(lambda () (if (sel?) (theme-token 'accent) 0))
-                                   border-width 1.0
-                                   border-color ,(lambda ()
-                                                   (if (sel?) (theme-token 'accent) (theme-token 'border))))
-                               ,(ui-show (make-computed sel?)
-                                  (lambda () (ui-icon 5 11 (lambda () #xFFFFFFFF)))))
-                             ,@(map (lambda (cell)
-                                      `(box (flex 1 direction row align center justify start)
-                                         (text (font-size 12.0 wrap none
-                                                color ,(lambda () (theme-token 'text)))
-                                               ,cell)))
-                                    cells)))))))
-                (sort-rows (signal-get sort-col-sig) (signal-get sort-asc-sig)))))
+         ;; Data rows (reactive to sort-col-sig & sort-asc-sig via keyed ui-for)
+         ,(ui-for
+            (make-computed
+              (lambda () (sort-rows (signal-get sort-col-sig) (signal-get sort-asc-sig))))
+            (lambda (entry) (car entry))
+            (lambda (entry-sig)
+              (let* ((entry (untrack (lambda () (signal-get entry-sig))))
+                     (orig-idx (car entry))
+                     (cells (cdr entry)))
+                (pressable
+                  (lambda (_) (toggle-row! orig-idx))
+                  (lambda (h a f)
+                    (let ((sel? (lambda () (and (memv orig-idx (signal-get selected-rows-sig)) #t))))
+                      `(box (direction row align center height 32 padding (0 12) gap 10
+                             bg ,(lambda ()
+                                   (cond
+                                     ((sel?) (theme-token 'brand-tint))
+                                     ((signal-get h) (theme-token 'surface-hover))
+                                     (else 0)))
+                             border-width 1.0 border-color ,(lambda () (theme-token 'border-subtle)))
+                         (box (width 16 height 16 flex-shrink 0 radius 2.0 align center justify center
+                               bg ,(lambda () (if (sel?) (theme-token 'accent) 0))
+                               border-width 1.0
+                               border-color ,(lambda ()
+                                               (if (sel?) (theme-token 'accent) (theme-token 'border))))
+                           ,(ui-show (make-computed sel?)
+                              (lambda () (ui-icon 5 11 (lambda () #xFFFFFFFF)))))
+                         ,@(map (lambda (cell)
+                                  `(box (flex 1 direction row align center justify start)
+                                     (text (font-size 12.0 wrap none
+                                            color ,(lambda () (theme-token 'text)))
+                                           ,cell)))
+                                cells))))))))))
 
     ;; ---- Fluent 2 Divider (with optional centered label) -------------
     (define (fluent-divider . opt-label)

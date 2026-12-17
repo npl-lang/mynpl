@@ -334,23 +334,25 @@
              radius 8.0 corner-style continuous
              bg ,(lambda () (theme-token 'surface-alt))
              border-width 1.0 border-color ,(lambda () (theme-token 'separator)))
-         ,@(map (lambda (tok)
-                  `(box (direction row align center gap 4 height 22 padding (0 8)
-                         radius 6.0 corner-style continuous
-                         bg ,(lambda () (theme-token 'accent-tint)))
-                     (text (font-size 12.0 weight 500 wrap none
-                            color ,(lambda () (theme-token 'accent)))
-                           ,tok)
-                     ,(pressable
-                        (lambda (_)
-                          (signal-set! tokens-sig
-                                       (let loop ((r (signal-get tokens-sig)) (acc '()))
-                                         (cond ((null? r) (reverse acc))
-                                               ((equal? (car r) tok) (loop (cdr r) acc))
-                                               (else (loop (cdr r) (cons (car r) acc)))))))
-                        (lambda (h a f)
-                          (ui-icon 8 10 (lambda () (theme-token 'accent)))))))
-                (signal-get tokens-sig))))
+         ,(ui-for tokens-sig
+            (lambda (tok) tok)
+            (lambda (tok-sig)
+              (let ((tok (untrack (lambda () (signal-get tok-sig)))))
+                `(box (direction row align center gap 4 height 22 padding (0 8)
+                       radius 6.0 corner-style continuous
+                       bg ,(lambda () (theme-token 'accent-tint)))
+                   (text (font-size 12.0 weight 500 wrap none
+                          color ,(lambda () (theme-token 'accent)))
+                         ,tok)
+                   ,(pressable
+                      (lambda (_)
+                        (signal-set! tokens-sig
+                                     (let loop ((r (signal-get tokens-sig)) (acc '()))
+                                       (cond ((null? r) (reverse acc))
+                                             ((equal? (car r) tok) (loop (cdr r) acc))
+                                             (else (loop (cdr r) (cons (car r) acc)))))))
+                      (lambda (h a f)
+                        (ui-icon 8 10 (lambda () (theme-token 'accent)))))))))))
 
     ;; ---- Apple HIG Outline View (macOS Finder-style tree) ------------
     (define (hig-outline-view nodes active-sig)

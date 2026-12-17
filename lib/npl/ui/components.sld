@@ -5,7 +5,7 @@
 ;   ui-select, ui-tabs, ui-split-pane, ui-tree-view, ui-data-table,
 ;   ui-menu, ui-dialog, ui-toast
 (define-library (npl ui components)
-  (export ui-icon ui-button ui-text-input ui-text-area ui-checkbox ui-switch ui-slider
+  (export ui-icon ui-button ui-text-input ui-password-input ui-text-area ui-checkbox ui-switch ui-slider
           ui-select ui-tabs ui-split-pane ui-tree-view ui-data-table
           ui-menu ui-dialog ui-toast glass-panel surface-panel)
   (import (scheme base)
@@ -116,17 +116,24 @@
                         wrap none)
                        ,label)))))))
 
-    ;; Internal helper shared by ui-text-input and ui-text-area:
+    (define (mask-password-str s)
+      (make-string (string-length s) #\•))
+
+    ;; Internal helper shared by ui-text-input, ui-password-input and ui-text-area:
     ;; Draws selection highlight, caret bar, and syncs OS IME candidate rect.
     (define (make-text-field text-buf placeholder multiline? min-h . opts)
       (let* ((borderless? (if (pair? opts) (car opts) #f))
              (show-gutter? (if (and (pair? opts) (pair? (cdr opts))) (cadr opts) multiline?))
+             (mask? (if (and (pair? opts) (pair? (cdr opts)) (pair? (cddr opts)))
+                        (car (cddr opts)) #f))
              (focused (make-signal #f))
              (display-str
               (make-computed
                 (lambda ()
-                  (let ((t (text-buffer-text text-buf))
-                        (pre (text-buffer-preedit text-buf)))
+                  (let* ((raw-t (text-buffer-text text-buf))
+                         (raw-pre (text-buffer-preedit text-buf))
+                         (t (if mask? (mask-password-str raw-t) raw-t))
+                         (pre (if mask? (mask-password-str raw-pre) raw-pre)))
                     (if (and (= (string-length t) 0) (= (string-length pre) 0))
                         placeholder
                         (if (> (string-length pre) 0)
@@ -281,7 +288,12 @@
     (define (ui-text-input text-buf . opts)
       (let ((ph (if (pair? opts) (car opts) ""))
             (borderless? (if (and (pair? opts) (pair? (cdr opts))) (cadr opts) #f)))
-        (make-text-field text-buf ph #f 36 borderless? #f)))
+        (make-text-field text-buf ph #f 36 borderless? #f #f)))
+
+    (define (ui-password-input text-buf . opts)
+      (let ((ph (if (pair? opts) (car opts) ""))
+            (borderless? (if (and (pair? opts) (pair? (cdr opts))) (cadr opts) #f)))
+        (make-text-field text-buf ph #f 36 borderless? #f #t)))
 
     (define (ui-text-area text-buf . opts)
       (let* ((ph (if (pair? opts) (car opts) ""))

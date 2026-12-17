@@ -75,6 +75,8 @@
     (define (has-mod? mods bit)
       (= (modulo (quotient mods bit) 2) 1))
 
+    (define pick-consumed-btn-box (list #f))
+
     (define (dispatch-events! sr ev-bv tx-bv count mx-box my-box handle
                               last-cursor dt alt-solo-box)
       (let ((closed? #f))
@@ -106,14 +108,20 @@
                   ((or (= type EVT-MOUSE-DOWN) (= type EVT-MOUSE-UP))
                    (set-car! mx-box f0)
                    (set-car! my-box f1)
-                   (if (and dt (= type EVT-MOUSE-DOWN)
-                            (untrack (lambda () (signal-get (devtools-pick-sig dt)))))
-                       (let ((raw-hit (scene-hit-test sr f0 f1)))
-                         (if (and raw-hit (devtools-node? raw-hit))
-                             (scene-dispatch-mouse! sr type a f0 f1 mods)
-                             (let ((hit (inspector-pick-at (scene-root-node sr) f0 f1)))
-                               (if hit (devtools-select-node! dt (node-id hit))))))
-                       (scene-dispatch-mouse! sr type a f0 f1 mods)))
+                   (cond
+                     ((and dt (= type EVT-MOUSE-UP) (car pick-consumed-btn-box)
+                           (= a (car pick-consumed-btn-box)))
+                      (set-car! pick-consumed-btn-box #f))
+                     ((and dt (= type EVT-MOUSE-DOWN)
+                           (untrack (lambda () (signal-get (devtools-pick-sig dt)))))
+                      (let ((raw-hit (scene-hit-test sr f0 f1)))
+                        (if (and raw-hit (devtools-node? raw-hit))
+                            (scene-dispatch-mouse! sr type a f0 f1 mods)
+                            (let ((hit (inspector-pick-at (scene-root-node sr) f0 f1)))
+                              (set-car! pick-consumed-btn-box a)
+                              (if hit (devtools-select-node! dt (node-id hit)))))))
+                     (else
+                      (scene-dispatch-mouse! sr type a f0 f1 mods))))
                   ((= type EVT-MOUSE-WHEEL)
                    (scene-dispatch-wheel! sr (car mx-box) (car my-box) f0 f1 mods))
                   ((= type EVT-KEY-DOWN)

@@ -80,7 +80,7 @@
                ,(zune-scroll-box dark-sig (lambda () (max 140.0 (- (nune-body-h) 172.0))) 0
                   (ui-for
                     (make-computed (lambda () (chunk-rows (signal-get artist-albums) 2)))
-                    (lambda (row) (list-ref (car row) 1))
+                    (lambda (row) (map (lambda (x) (list-ref x 1)) row))
                     (lambda (row-sig)
                       (let ((row (untrack (lambda () (signal-get row-sig)))))
                         `(box (direction row flex-shrink 0 gap 10 margin (0 0 10 0))

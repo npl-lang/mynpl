@@ -230,7 +230,13 @@ int32_t npl_ui_video_encoder_write_frame(int32_t handle, const uint8_t *rgba,
     enc = &g_encoders[handle - 1];
     if (!enc->in_use) return -1;
     if (stride <= 0) stride = enc->width * 4;
-    if ((size_t)stride * (size_t)enc->height > rgba_len) return -1;
+    {
+        size_t row_bytes = (size_t)enc->width * 4u;
+        size_t need = (enc->height > 0)
+            ? (size_t)(enc->height - 1) * (size_t)stride + row_bytes
+            : 0u;
+        if (need > rgba_len) return -1;
+    }
 
     if (av_frame_make_writable(enc->yuv_frame) < 0) return -1;
     src_slices[0] = rgba;
@@ -1084,7 +1090,7 @@ int32_t npl_ui_audio_close(int32_t handle)
     player_unlock(p);
     if (p->thread_started) {
 #if defined(_WIN32)
-        WaitForSingleObject(p->thread, 3000);
+        WaitForSingleObject(p->thread, INFINITE);
         CloseHandle(p->thread);
         DeleteCriticalSection(&p->lock);
 #else

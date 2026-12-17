@@ -96,14 +96,17 @@
                      ((pair? val)
                       (let loop ((xs val) (acc '()) (k 0))
                         (cond
-                          ((or (null? xs) (>= k 6))
+                          ((or (not (pair? xs)) (>= k 6))
                            (string-append "("
                              (let jloop ((ys (reverse acc)) (s ""))
                                (if (null? ys) s
                                    (jloop (cdr ys)
                                           (if (= (string-length s) 0) (car ys)
                                               (string-append s " " (car ys))))))
-                             (if (pair? xs) " …)" ")")))
+                             (cond
+                               ((null? xs) ")")
+                               ((pair? xs) " …)")
+                               (else (string-append " . " (fmt-value 'item xs) ")")))))
                           (else
                            (loop (cdr xs) (cons (fmt-value 'item (car xs)) acc) (+ k 1))))))
                      (else "()"))))

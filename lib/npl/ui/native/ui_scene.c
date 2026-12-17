@@ -51,6 +51,8 @@ static int32_t g_live_root;
 static float g_last_clear_r = 0.04f;
 static float g_last_clear_g = 0.04f;
 static float g_last_clear_b = 0.06f;
+static float g_last_viewport_w = 0.0f;
+static float g_last_viewport_h = 0.0f;
 static uint8_t *g_live_draw;
 static size_t g_live_draw_cap;
 
@@ -317,6 +319,10 @@ int npl_ui_scene_layout(int32_t root, float width, float height,
         }
     }
 
+    if (width > 0.0f && height > 0.0f) {
+        g_last_viewport_w = width;
+        g_last_viewport_h = height;
+    }
     rc = npl_ui_layout_solve((const uint8_t *)flat,
                              (size_t)count * sizeof(*flat),
                              width, height, out_rects,
@@ -966,11 +972,11 @@ int npl_ui_scene_paint(int32_t root, float r, float g, float b, float scale,
     g_last_clear_g = g;
     g_last_clear_b = b;
     w.buf = out; w.len = 0; w.cap = cap; w.failed = 0;
-    if (rn->rect.w > 0.0f && rn->rect.h > 0.0f) {
-        vx0 = rn->rect.x;
-        vy0 = rn->rect.y;
-        vx1 = rn->rect.x + rn->rect.w;
-        vy1 = rn->rect.y + rn->rect.h;
+    if (g_last_viewport_w > 0.0f && g_last_viewport_h > 0.0f) {
+        vx0 = 0.0f;
+        vy0 = 0.0f;
+        vx1 = g_last_viewport_w;
+        vy1 = g_last_viewport_h;
     } else {
         vx0 = -1e9f; vy0 = -1e9f; vx1 = 1e9f; vy1 = 1e9f;
     }

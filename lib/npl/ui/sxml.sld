@@ -183,8 +183,7 @@
                 (node (make-scene-node tag)))
            (on-cleanup
              (lambda ()
-               (if (ui-native-available?)
-                   (ui-scene-node-destroy (node-id node)))))
+               (node-destroy-if-alive! node)))
            (for-each (lambda (kv) (bind-prop! node (car kv) (cdr kv))) props)
            (apply-motion! node props)
            (if (and (eq? tag 'text) (= (length children) 1))

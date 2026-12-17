@@ -171,12 +171,18 @@
          (on-pivot (lambda (sym) (nune-switch-view! app sym))))
     (nune-auth-load-session! auth live-fetch?)
     (nune-start-poller! app)
-    ;; Auto-sync NetEase personal library (likes, playlists, followed, daily rec) on login
-    (create-effect
-      (lambda ()
-        (let ((u (signal-get (nune-auth-user-sig auth))))
-          (if (and u (pair? u))
-              (nune-sync-user-library! app (list-ref u 0))))))
+    ;; Auto-sync or reset NetEase personal library on account login / switch / logout
+    (let ((last-uid #f))
+      (create-effect
+        (lambda ()
+          (let* ((u (signal-get (nune-auth-user-sig auth)))
+                 (uid (and u (pair? u) (list-ref u 0))))
+            (if (not (equal? uid last-uid))
+                (begin
+                  (set! last-uid uid)
+                  (nune-reset-user-library! app)
+                  (if (and (number? uid) (> uid 0))
+                      (nune-sync-user-library! app uid))))))))
     `(box (width ,(lambda () (vector-ref (signal-get window-size-signal) 0))
            height ,(lambda () (vector-ref (signal-get window-size-signal) 1))
            direction column bg ,(lambda () (zune-color dark-sig 'bg)))

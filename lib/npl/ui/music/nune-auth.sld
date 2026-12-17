@@ -27,6 +27,7 @@
     (define-record-type <nune-auth>
       (%make-nune-auth open-sig tab-sig user-sig status-sig
                        qr-matrix-sig qr-status-sig qr-seq
+                       session-epoch attempt-seq
                        phone-buf code-buf acct-buf pass-buf
                        sms-cooldown-sig busy-sig)
       nune-auth?
@@ -37,6 +38,8 @@
       (qr-matrix-sig nune-auth-qr-matrix-sig)
       (qr-status-sig nune-auth-qr-status-sig)
       (qr-seq nune-auth-qr-seq nune-auth-qr-seq-set!)
+      (session-epoch nune-auth-session-epoch nune-auth-session-epoch-set!)
+      (attempt-seq nune-auth-attempt-seq nune-auth-attempt-seq-set!)
       (phone-buf nune-auth-phone-buf)
       (code-buf nune-auth-code-buf)
       (acct-buf nune-auth-acct-buf)
@@ -52,6 +55,8 @@
         (make-signal "")
         (make-signal #f)            ; #f or (cons size bv) from qr-encode
         (make-signal "点击下方生成二维码")
+        0
+        0
         0
         (make-text-buffer "")
         (make-text-buffer "")
@@ -85,9 +90,11 @@
     (define (delete-session!)
       (guard (exn (else #f))
         (let ((path (session-file-path)))
-          (if (file-exists? path) (delete-file path)))))
+          (if (file-exists? path) (delete-file path))
+          (not (file-exists? path)))))
 
     (define (apply-login! auth cookie uid nick vip)
+      (nune-auth-session-epoch-set! auth (+ (nune-auth-session-epoch auth) 1))
       (ncm-set-cookie! cookie)
       (save-session! cookie uid nick vip)
       (signal-set! (nune-auth-user-sig auth) (list uid nick vip))
@@ -105,28 +112,45 @@
                           (uid    (list-ref datum 2))
                           (nick   (list-ref datum 3))
                           (vip    (list-ref datum 4)))
-                      (ncm-set-cookie! cookie)
-                      (signal-set! (nune-auth-user-sig auth) (list uid nick vip))
-                      (if live?
-                          (ui-spawn-async
-                            (lambda ()
-                              (let ((fresh (ncm-account-status)))
-                                (if fresh
-                                    (ui-enqueue-main!
-                                      (lambda ()
-                                        (signal-set! (nune-auth-user-sig auth) fresh)
-                                        (save-session! cookie
-                                                       (list-ref fresh 0)
-                                                       (list-ref fresh 1)
-                                                       (list-ref fresh 2)))))))
-                            #f)))))))))
+                      (nune-auth-session-epoch-set! auth (+ (nune-auth-session-epoch auth) 1))
+                      (let ((my-epoch (nune-auth-session-epoch auth)))
+                        (ncm-set-cookie! cookie)
+                        (signal-set! (nune-auth-user-sig auth) (list uid nick vip))
+                        (if live?
+                            (ui-spawn-async
+                              (lambda ()
+                                (let ((fresh (ncm-account-status cookie)))
+                                  (ui-enqueue-main!
+                                    (lambda ()
+                                      (if (= my-epoch (nune-auth-session-epoch auth))
+                                          (cond
+                                            ((pair? fresh)
+                                             (signal-set! (nune-auth-user-sig auth) fresh)
+                                             (save-session! cookie
+                                                            (list-ref fresh 0)
+                                                            (list-ref fresh 1)
+                                                            (list-ref fresh 2)))
+                                            ((not fresh)
+                                             ;; Confirmed rejected session -> clear stored credentials
+                                             (ncm-clear-cookie!)
+                                             (delete-session!)
+                                             (signal-set! (nune-auth-user-sig auth) #f)
+                                             (signal-set! (nune-auth-status-sig auth) "登录已失效，请重新登录"))
+                                            ;; 'network-error -> keep restored local session
+                                            (else #f)))))))
+                              #f))))))))))
 
     (define (nune-auth-logout! auth)
+      (nune-auth-session-epoch-set! auth (+ (nune-auth-session-epoch auth) 1))
       (nune-auth-qr-seq-set! auth (+ (nune-auth-qr-seq auth) 1))
+      (nune-auth-attempt-seq-set! auth (+ (nune-auth-attempt-seq auth) 1))
       (ncm-clear-cookie!)
-      (delete-session!)
-      (signal-set! (nune-auth-user-sig auth) #f)
-      (signal-set! (nune-auth-status-sig auth) "已退出登录"))
+      (let ((removed? (delete-session!)))
+        (signal-set! (nune-auth-user-sig auth) #f)
+        (signal-set! (nune-auth-status-sig auth)
+          (if removed?
+              "已退出登录"
+              "已退出当前会话，但本地凭证文件删除失败，请检查文件权限后重试"))))
 
     ;; ---- QR Code Login Flow -------------------------------------------
     (define (start-qr-login! auth)
@@ -162,15 +186,23 @@
                                  (ck   (list-ref res 3)))
                             (cond
                               ((= code 803)
-                               (ncm-set-cookie! ck)
-                               (let* ((acct (ncm-account-status))
-                                      (uid  (if acct (list-ref acct 0) 0))
-                                      (unm  (if acct (list-ref acct 1)
-                                                (if (> (string-length nick) 0) nick "网易云用户")))
-                                      (vip  (if acct (list-ref acct 2) 0)))
-                                 (ui-enqueue-main!
-                                   (lambda ()
-                                     (apply-login! auth ck uid unm vip)))))
+                               (if (and (string? ck) (> (string-length ck) 8))
+                                   (let* ((acct (ncm-account-status ck))
+                                          (ok-acct (and (pair? acct) acct))
+                                          (uid  (if ok-acct (list-ref ok-acct 0) 0))
+                                          (unm  (if ok-acct (list-ref ok-acct 1)
+                                                    (if (> (string-length nick) 0) nick "网易云用户")))
+                                          (vip  (if ok-acct (list-ref ok-acct 2) 0)))
+                                     (ui-enqueue-main!
+                                       (lambda ()
+                                         (if (and (= my-seq (nune-auth-qr-seq auth))
+                                                  (untrack (lambda () (signal-get (nune-auth-open-sig auth)))))
+                                             (apply-login! auth ck uid unm vip)))))
+                                   (ui-enqueue-main!
+                                     (lambda ()
+                                       (if (= my-seq (nune-auth-qr-seq auth))
+                                           (signal-set! (nune-auth-qr-status-sig auth)
+                                                        "未获取到有效登录凭证，请刷新二维码重试"))))))
                               ((= code 802)
                                (ui-enqueue-main!
                                  (lambda ()
@@ -225,19 +257,24 @@
         (if (or (< (string-length phone) 6) (< (string-length code) 4))
             (signal-set! (nune-auth-status-sig auth) "请输入手机号与验证码")
             (begin
-              (signal-set! (nune-auth-busy-sig auth) #t)
-              (signal-set! (nune-auth-status-sig auth) "正在验证登录...")
-              (ui-spawn-async
-                (lambda ()
-                  (let ((res (ncm-login-captcha phone code)))
-                    (ui-enqueue-main!
-                      (lambda ()
-                        (signal-set! (nune-auth-busy-sig auth) #f)
-                        (if (list-ref res 0)
-                            (apply-login! auth (list-ref res 2) (list-ref res 5)
-                                          (list-ref res 3) (list-ref res 4))
-                            (signal-set! (nune-auth-status-sig auth) (list-ref res 1)))))))
-                #f)))))
+              (nune-auth-attempt-seq-set! auth (+ (nune-auth-attempt-seq auth) 1))
+              (let ((my-att (nune-auth-attempt-seq auth)))
+                (signal-set! (nune-auth-busy-sig auth) #t)
+                (signal-set! (nune-auth-status-sig auth) "正在验证登录...")
+                (ui-spawn-async
+                  (lambda ()
+                    (let ((res (ncm-login-captcha phone code)))
+                      (ui-enqueue-main!
+                        (lambda ()
+                          (if (and (= my-att (nune-auth-attempt-seq auth))
+                                   (untrack (lambda () (signal-get (nune-auth-open-sig auth)))))
+                              (begin
+                                (signal-set! (nune-auth-busy-sig auth) #f)
+                                (if (list-ref res 0)
+                                    (apply-login! auth (list-ref res 2) (list-ref res 5)
+                                                  (list-ref res 3) (list-ref res 4))
+                                    (signal-set! (nune-auth-status-sig auth) (list-ref res 1)))))))))
+                  #f))))))
 
     (define (submit-password-login! auth)
       (let ((acct (untrack (lambda () (text-buffer-text (nune-auth-acct-buf auth)))))
@@ -245,19 +282,24 @@
         (if (or (= (string-length acct) 0) (= (string-length pass) 0))
             (signal-set! (nune-auth-status-sig auth) "请输入手机号/邮箱和密码")
             (begin
-              (signal-set! (nune-auth-busy-sig auth) #t)
-              (signal-set! (nune-auth-status-sig auth) "正在登录...")
-              (ui-spawn-async
-                (lambda ()
-                  (let ((res (ncm-login-password acct pass)))
-                    (ui-enqueue-main!
-                      (lambda ()
-                        (signal-set! (nune-auth-busy-sig auth) #f)
-                        (if (list-ref res 0)
-                            (apply-login! auth (list-ref res 2) (list-ref res 5)
-                                          (list-ref res 3) (list-ref res 4))
-                            (signal-set! (nune-auth-status-sig auth) (list-ref res 1)))))))
-                #f)))))
+              (nune-auth-attempt-seq-set! auth (+ (nune-auth-attempt-seq auth) 1))
+              (let ((my-att (nune-auth-attempt-seq auth)))
+                (signal-set! (nune-auth-busy-sig auth) #t)
+                (signal-set! (nune-auth-status-sig auth) "正在登录...")
+                (ui-spawn-async
+                  (lambda ()
+                    (let ((res (ncm-login-password acct pass)))
+                      (ui-enqueue-main!
+                        (lambda ()
+                          (if (and (= my-att (nune-auth-attempt-seq auth))
+                                   (untrack (lambda () (signal-get (nune-auth-open-sig auth)))))
+                              (begin
+                                (signal-set! (nune-auth-busy-sig auth) #f)
+                                (if (list-ref res 0)
+                                    (apply-login! auth (list-ref res 2) (list-ref res 5)
+                                                  (list-ref res 3) (list-ref res 4))
+                                    (signal-set! (nune-auth-status-sig auth) (list-ref res 1)))))))))
+                  #f))))))
 
     ;; ---- Header Account Button ----------------------------------------
     (define (build-nune-account-btn dark-sig auth)
@@ -336,6 +378,8 @@
             (status-sig (nune-auth-status-sig auth))
             (close! (lambda ()
                       (nune-auth-qr-seq-set! auth (+ (nune-auth-qr-seq auth) 1))
+                      (nune-auth-attempt-seq-set! auth (+ (nune-auth-attempt-seq auth) 1))
+                      (signal-set! (nune-auth-busy-sig auth) #f)
                       (signal-set! open-sig #f))))
         `(box (position absolute pos-x 0 pos-y 0 width 0 height 0)
            ,(ui-show open-sig
@@ -453,7 +497,7 @@
                               (lambda ()
                                 `(box (direction column gap 10)
                                    ,(ui-text-input (nune-auth-acct-buf auth) "手机号或网易邮箱")
-                                   ,(ui-text-input (nune-auth-pass-buf auth) "登录密码")
+                                   ,(ui-password-input (nune-auth-pass-buf auth) "登录密码")
                                    ,(pressable (lambda (_) (submit-password-login! auth))
                                       (lambda (h _a _f)
                                         `(box (height 34 align center justify center

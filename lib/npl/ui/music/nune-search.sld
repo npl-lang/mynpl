@@ -96,7 +96,7 @@
                   `(box (direction column gap 4)
                      ,(ui-for
                         (make-computed (lambda () (chunk-rows (index-tracks (signal-get res-sig) #f) 2)))
-                        (lambda (row) (ncm-track-id (cdr (car row))))
+                        (lambda (row) (map (lambda (pr) (ncm-track-id (cdr pr))) row))
                         (lambda (row-sig)
                           (let ((row (untrack (lambda () (signal-get row-sig)))))
                             `(box (direction row flex-shrink 0 gap 16)

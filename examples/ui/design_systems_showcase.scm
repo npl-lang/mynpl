@@ -476,7 +476,7 @@
        ,(carbon-modal modal-open
                       "Deploy Production Cluster"
                       "Roll out verified workload manifest to us-east-k8s-prod-01 (128 nodes)."
-                      (lambda () (signal-set! step-idx 3))))))
+                      (lambda (_) (signal-set! step-idx 3))))))
 
 ;; =======================================================================
 ;; 4. Apple Human Interface Guidelines View

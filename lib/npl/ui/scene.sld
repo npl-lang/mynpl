@@ -9,6 +9,7 @@
   (export DIRTY-CLEAN DIRTY-LAYOUT DIRTY-PAINT DIRTY-TRANSFORM
           make-scene-node scene-node?
           node-kind node-id node-parent node-children
+          node-alive? node-destroy-if-alive!
           node-dirty node-mark-dirty!
           node-props node-prop-ref node-prop-set!
           node-append-child! node-remove-child! node-replace-children!
@@ -247,7 +248,8 @@
 
     (define (prop-dirty-flag key)
       (cond
-        ((eq? key 'text) (bit-or DIRTY-LAYOUT DIRTY-PAINT))
+        ((memq key '(text font-size weight font-family wrap))
+         (bit-or DIRTY-LAYOUT DIRTY-PAINT))
         ((layout-affecting-prop? key) DIRTY-LAYOUT)
         (else DIRTY-PAINT)))
 
@@ -347,27 +349,41 @@
             (sync-meta! child)))
       (node-mark-dirty! parent DIRTY-LAYOUT))
 
+    (define (node-alive? node)
+      (and (scene-node? node)
+           (eq? (hash-table-ref/default node-table (node-id node) #f) node)))
+
     (define (release-subtree-scheme! node)
       (for-each release-subtree-scheme! (node-children node))
       (node-children-set! node '())
       (node-parent-set! node #f)
       (let ((id (node-id node)))
-        (hash-table-delete! node-table id)
-        (hash-table-delete! flip-rect-table id)
-        (set! free-node-ids (cons id free-node-ids))))
+        (if (eq? (hash-table-ref/default node-table id #f) node)
+            (begin
+              (hash-table-delete! node-table id)
+              (hash-table-delete! flip-rect-table id)
+              (set! free-node-ids (cons id free-node-ids))))))
 
     (define (release-subtree! node)
-      (if (ui-native-available?)
-          (ui-scene-node-destroy (node-id node)))
-      (release-subtree-scheme! node))
+      (if (node-alive? node)
+          (begin
+            (if (ui-native-available?)
+                (ui-scene-node-destroy (node-id node)))
+            (release-subtree-scheme! node))))
+
+    (define (node-destroy-if-alive! node)
+      (release-subtree! node))
 
     (define (remove-child-now! parent child)
-      (node-parent-set! child #f)
-      (node-children-set! parent (delete child (node-children parent) eq?))
-      (if (ui-native-available?)
-          (ui-scene-node-remove-child (node-id parent) (node-id child)))
-      (release-subtree! child)
-      (node-mark-dirty! parent DIRTY-LAYOUT))
+      (if (and (node-alive? parent) (node-alive? child)
+               (eq? (node-parent child) parent))
+          (begin
+            (node-parent-set! child #f)
+            (node-children-set! parent (delete child (node-children parent) eq?))
+            (if (ui-native-available?)
+                (ui-scene-node-remove-child (node-id parent) (node-id child)))
+            (release-subtree! child)
+            (node-mark-dirty! parent DIRTY-LAYOUT))))
 
     (define (node-remove-child! parent child)
       (let ((exit (node-prop-ref child 'exit #f)))

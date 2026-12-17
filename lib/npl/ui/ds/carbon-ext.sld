@@ -237,15 +237,17 @@
                  (text (font-size 13.0 weight 500 wrap none color ,(lambda () (theme-token 'accent)))
                        "Add files to upload"))))
          (box (direction column gap 4)
-           ,@(map (lambda (fname)
-                    `(box (direction row align center justify space-between height 32 padding (0 12)
-                           radius 0.0 bg ,(lambda () (theme-token 'surface-alt))
-                           border-width 1.0 border-color ,(lambda () (theme-token 'border)))
-                       (text (font-size 12.0 font-family mono wrap none
-                              color ,(lambda () (theme-token 'text)))
-                             ,fname)
-                       ,(ui-icon 23 14 (lambda () (theme-token 'success)))))
-                  (signal-get files-sig)))))
+           ,(ui-for files-sig
+              (lambda (fname) fname)
+              (lambda (fn-sig)
+                (let ((fname (untrack (lambda () (signal-get fn-sig)))))
+                  `(box (direction row align center justify space-between height 32 padding (0 12)
+                         radius 0.0 bg ,(lambda () (theme-token 'surface-alt))
+                         border-width 1.0 border-color ,(lambda () (theme-token 'border)))
+                     (text (font-size 12.0 font-family mono wrap none
+                            color ,(lambda () (theme-token 'text)))
+                           ,fname)
+                     ,(ui-icon 23 14 (lambda () (theme-token 'success))))))))))
 
     ;; ---- Carbon Inline Loading & Circular Loading --------------------
     (define (carbon-inline-loading state-sig label)

@@ -24,7 +24,7 @@
           ncm-daily-recommend ncm-personal-fm ncm-similar-songs
           ncm-song-url ncm-lyrics
           ncm-parse-lrc ncm-lyric-at-time
-          ncm-fetch-cover-image
+          ncm-fetch-cover-bytes ncm-fetch-cover-image
           ncm-demo-tracks
           ncm-format-ms)
   (import (scheme base)
@@ -386,23 +386,35 @@
                 (loop (cdr xs) (+ i 1) i)
                 best))))
 
-    ;; Fetch album cover image and decode into a GPU image ID via libavcodec
-    (define (ncm-fetch-cover-image cover-url . opt-size)
-      (if (or (not (string? cover-url)) (= (string-length cover-url) 0)
-              (not (ui-media-available?)))
-          -1
-          (guard (exn (else -1))
-            (let* ((sz (if (pair? opt-size) (car opt-size) 240))
+    (define (ncm-cdn-headers)
+      (list (cons "User-Agent"
+                  "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36")
+            (cons "Referer" "https://music.163.com/")))
+
+    ;; Fetch raw cover image bytes from CDN (omits Cookie header for security)
+    (define (ncm-fetch-cover-bytes cover-url . opt-size)
+      (if (or (not (string? cover-url)) (= (string-length cover-url) 0))
+          #f
+          (guard (exn (else #f))
+            (let* ((sz (if (pair? opt-size) (car opt-size) 160))
                    (sized-url (string-append cover-url "?param="
                                              (number->string sz) "y"
                                              (number->string sz)))
-                   (resp (http-get sized-url (ncm-headers))))
+                   (resp (http-get sized-url (ncm-cdn-headers))))
               (if (and resp (= (http-response-status resp) 200))
                   (let ((body (http-response-body resp)))
-                    (if (bytevector? body)
-                        (ui-media-decode-image body sz sz)
-                        -1))
-                  -1)))))
+                    (if (bytevector? body) body #f))
+                  #f)))))
+
+    ;; Fetch album cover image and decode into a GPU image ID via libavcodec
+    (define (ncm-fetch-cover-image cover-url . opt-size)
+      (if (not (ui-media-available?))
+          -1
+          (let* ((sz (if (pair? opt-size) (car opt-size) 160))
+                 (body (ncm-fetch-cover-bytes cover-url sz)))
+            (if (bytevector? body)
+                (ui-media-decode-image body sz sz)
+                -1))))
 
     (define (pad2 n)
       (if (< n 10)
@@ -466,13 +478,15 @@
                             (let ((m2 (jref json 'msg "")))
                               (if (string? m2) m2 ""))))))
             (if (= code 200)
-                (let* ((prof (jref json 'profile '()))
-                       (acct (jref json 'account '()))
-                       (nick (let ((n (jref prof 'nickname "网易云用户")))
-                               (if (string? n) n "网易云用户")))
-                       (uid  (let ((u (jref acct 'id 0))) (if (number? u) u 0)))
-                       (vip  (let ((v (jref acct 'vipType 0))) (if (number? v) v 0))))
-                  (list #t "登录成功" cookies nick vip uid))
+                (if (and (string? cookies) (> (string-length cookies) 8))
+                    (let* ((prof (jref json 'profile '()))
+                           (acct (jref json 'account '()))
+                           (nick (let ((n (jref prof 'nickname "网易云用户")))
+                                   (if (string? n) n "网易云用户")))
+                           (uid  (let ((u (jref acct 'id 0))) (if (number? u) u 0)))
+                           (vip  (let ((v (jref acct 'vipType 0))) (if (number? v) v 0))))
+                      (list #t "登录成功" cookies nick vip uid))
+                    (list #f "未获取到有效登录凭证，请重试或改用扫码登录" "" "" 0 0))
                 (list #f
                       (if (> (string-length msg) 0) msg
                           (string-append "登录失败 (code " (number->string code) ")，如触发风控请改用扫码登录"))
@@ -503,21 +517,33 @@
         (let-values (((json cookies) (http-get-json-and-cookies url)))
           (finish-login-response json cookies))))
 
-    ;; Query current logged-in account (returns (list uid nickname vip-type) or #f)
-    (define (ncm-account-status)
-      (let ((json (http-get-json "https://music.163.com/api/nuser/account/get")))
-        (if (and json (= (jref json 'code 0) 200))
-            (let* ((acct (jref json 'account '()))
-                   (prof (jref json 'profile '()))
-                   (uid  (jref acct 'id 0)))
-              (if (and (number? uid) (> uid 0))
-                  (let ((nick (let ((n (jref prof 'nickname "网易云用户")))
-                                (if (string? n) n "网易云用户")))
-                        (vip  (let ((v (jref acct 'vipType 0)))
-                                (if (number? v) v 0))))
-                    (list uid nick vip))
-                  #f))
-            #f)))
+    ;; Query account status using current or explicit cookie.
+    ;; Returns: (list uid nickname vip-type), #f (confirmed invalid session), or 'network-error.
+    (define (ncm-account-status . opt-cookie)
+      (let* ((hdrs (if (and (pair? opt-cookie) (string? (car opt-cookie))
+                            (> (string-length (car opt-cookie)) 0))
+                       (cons (cons "Cookie" (car opt-cookie)) (ncm-cdn-headers))
+                       (ncm-headers)))
+             (json (guard (exn (else #f))
+                     (let ((resp (http-get "https://music.163.com/api/nuser/account/get" hdrs)))
+                       (if (and resp (= (http-response-status resp) 200))
+                           (let ((body (http-response-body resp)))
+                             (string->json (if (bytevector? body) (utf8->string body) body)))
+                           #f)))))
+        (cond
+          ((not json) 'network-error)
+          ((= (jref json 'code 0) 200)
+           (let* ((acct (jref json 'account '()))
+                  (prof (jref json 'profile '()))
+                  (uid  (jref acct 'id 0)))
+             (if (and (number? uid) (> uid 0))
+                 (let ((nick (let ((n (jref prof 'nickname "网易云用户")))
+                               (if (string? n) n "网易云用户")))
+                       (vip  (let ((v (jref acct 'vipType 0)))
+                               (if (number? v) v 0))))
+                   (list uid nick vip))
+                 #f)))
+          (else #f))))
 
     ;; ---- Personal Library, Playlists, Daily Rec, Personal FM & Similar ----
     ;; Fetch list of liked song IDs for uid

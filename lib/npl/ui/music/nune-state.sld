@@ -31,7 +31,7 @@
           nune-remove-from-queue! nune-save-state! nune-restore-playback!
           nune-toggle-like! nune-cycle-repeat!
           nune-open-artist! nune-open-album! nune-open-playlist!
-          nune-add-track-to-playlist! nune-sync-user-library!
+          nune-add-track-to-playlist! nune-sync-user-library! nune-reset-user-library!
           nune-load-daily-rec! nune-start-personal-fm!
           nune-load-chart! nune-load-more-tracks!
           nune-run-search! nune-load-more-search! nune-start-poller!)
@@ -44,6 +44,7 @@
           (npl ui text-edit)
           (npl ui ds zune)
           (npl ui music netease)
+          (npl ui music nune-cache)
           (npl ui music nune-viz)
           (npl ui music nune-persist)
           (npl thread virtual))
@@ -202,7 +203,8 @@
       (cover-id-sig       nune-app-cover-id-sig nune-app-cover-id-sig-set!)
       (album-cover-sig    nune-app-album-cover-sig nune-app-album-cover-sig-set!))
 
-    (define COVER-CACHE-MAX 48)
+    (define COVER-CACHE-MAX 24)
+    (define user-sync-seq 0)
 
     (define (make-nune-app initial-view initial-dark? live-fetch?)
       (let* ((init-tracks (ncm-demo-tracks))
@@ -322,7 +324,8 @@
                   (if (and (nune-app-live-fetch? app) (ui-media-available?))
                       (ui-spawn-async
                         (lambda ()
-                          (let ((cid (ncm-fetch-cover-image url 180)))
+                          (let* ((bytes (nune-cache-cover-bytes url 160 ncm-fetch-cover-bytes))
+                                 (cid (if bytes (ui-media-decode-image bytes 160 160) -1)))
                             (if (> cid 0)
                                 (ui-enqueue-main!
                                   (lambda ()
@@ -452,9 +455,13 @@
                 (nune-save-state! app)
                 (ui-spawn-async
                   (lambda ()
-                    (let ((url (ncm-song-url tid))
-                          (lrc (ncm-lyrics tid))
-                          (simi (ncm-similar-songs tid)))
+                    (let* ((cached-path (nune-cache-audio-path tid))
+                           (url (if cached-path cached-path (ncm-song-url tid)))
+                           (lrc (ncm-lyrics tid))
+                           (simi (ncm-similar-songs tid)))
+                      ;; Background-cache remote stream to local SSD for instant replay & seek
+                      (if (and (not cached-path) (string? url) (> (string-length url) 8))
+                          (nune-cache-audio-async! tid url))
                       (ui-enqueue-main!
                         (lambda ()
                           (if (= my-seq (nune-app-play-seq app))
@@ -733,29 +740,42 @@
                       (string-append "添加失败（需拥有该歌单权限）· " pname)))))))
         #f))
 
+    (define (nune-reset-user-library! app)
+      (set! user-sync-seq (+ user-sync-seq 1))
+      (batch
+        (lambda ()
+          (signal-set! (nune-app-liked-ids-sig app) '())
+          (signal-set! (nune-app-user-playlists-sig app) '())
+          (signal-set! (nune-app-sub-artists-sig app) '())
+          (signal-set! (nune-app-sub-albums-sig app) '())
+          (signal-set! (nune-app-daily-tracks-sig app) '()))))
+
     (define (nune-sync-user-library! app uid)
-      (if (and (nune-app-live-fetch? app) (number? uid) (> uid 0))
-          (ui-spawn-async
-            (lambda ()
-              (let ((likes (ncm-user-likelist uid))
-                    (pls   (ncm-user-playlists uid 40 0))
-                    (ars   (ncm-sub-artists 40 0))
-                    (als   (ncm-sub-albums 40 0))
-                    (daily (ncm-daily-recommend)))
-                (ui-enqueue-main!
-                  (lambda ()
-                    (batch
-                      (lambda ()
-                        (if (pair? likes) (signal-set! (nune-app-liked-ids-sig app) likes))
-                        (if (pair? pls)   (signal-set! (nune-app-user-playlists-sig app) pls))
-                        (if (pair? ars)   (signal-set! (nune-app-sub-artists-sig app) ars))
-                        (if (pair? als)   (signal-set! (nune-app-sub-albums-sig app) als))
-                        (if (pair? daily) (signal-set! (nune-app-daily-tracks-sig app) daily))
-                        (signal-set! (nune-app-status-sig app)
-                          (string-append "个人资料库已同步 · "
-                                         (number->string (length likes)) " 收藏 · "
-                                         (number->string (length pls)) " 歌单"))))))))
-            #f)))
+      (set! user-sync-seq (+ user-sync-seq 1))
+      (let ((my-seq user-sync-seq))
+        (if (and (nune-app-live-fetch? app) (number? uid) (> uid 0))
+            (ui-spawn-async
+              (lambda ()
+                (let ((likes (ncm-user-likelist uid))
+                      (pls   (ncm-user-playlists uid 40 0))
+                      (ars   (ncm-sub-artists 40 0))
+                      (als   (ncm-sub-albums 40 0))
+                      (daily (ncm-daily-recommend)))
+                  (ui-enqueue-main!
+                    (lambda ()
+                      (if (= my-seq user-sync-seq)
+                          (batch
+                            (lambda ()
+                              (signal-set! (nune-app-liked-ids-sig app) likes)
+                              (signal-set! (nune-app-user-playlists-sig app) pls)
+                              (signal-set! (nune-app-sub-artists-sig app) ars)
+                              (signal-set! (nune-app-sub-albums-sig app) als)
+                              (signal-set! (nune-app-daily-tracks-sig app) daily)
+                              (signal-set! (nune-app-status-sig app)
+                                (string-append "个人资料库已同步 · "
+                                               (number->string (length likes)) " 收藏 · "
+                                               (number->string (length pls)) " 歌单")))))))))
+              #f))))
 
     (define (nune-load-daily-rec! app)
       (signal-set! (nune-app-status-sig app) "正在获取每日推荐...")

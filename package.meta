@@ -23,6 +23,7 @@
     ((npl ui automation) "lib/npl/ui/automation.sld")
     ((npl ui music qrcode) "lib/npl/ui/music/qrcode.sld")
     ((npl ui music netease) "lib/npl/ui/music/netease.sld")
+    ((npl ui music nune-cache) "lib/npl/ui/music/nune-cache.sld")
     ((npl ui music nune-icons) "lib/npl/ui/music/nune-icons.sld")
     ((npl ui music nune-viz) "lib/npl/ui/music/nune-viz.sld")
     ((npl ui music nune-persist) "lib/npl/ui/music/nune-persist.sld")
