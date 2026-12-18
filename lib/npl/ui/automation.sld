@@ -124,7 +124,7 @@
               (ui-auto-layout! auto)
               (scene-paint! (ui-auto-root auto) dl bg-r bg-g bg-b)
               (if (and (= (ui-frame-submit hw (draw-list-bytes dl) (draw-list-length dl)) 0)
-                       (= (ui-headless-readback hw rgba) 0))
+                       (> (ui-headless-readback hw rgba) 0))
                   (let loop ((i 0))
                     (if (< i repeat)
                         (if (= (ui-video-encoder-write-frame enc rgba (* w 4)) 0)
