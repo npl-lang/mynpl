@@ -15,7 +15,7 @@
           ui-text-begin-frame ui-text-end-frame
           ui-path-tessellate ui-icon-emit
           ui-shader-compile ui-shader-reload! ui-shader-destroy!
-          ui-scale-factor
+          ui-scale-factor ui-scale-factor-set!
           ui-image-create ui-image-destroy
           ui-media-available?
           ui-video-encoder-open ui-video-encoder-write-frame ui-video-encoder-close
@@ -52,10 +52,11 @@
           (npl ffi)
           (npl native))
   (begin
-    ;; Logical-to-physical text scale for the current frame.  The frame loop
-    ;; parameterizes this from the window's backing scale so layout and glyph
-    ;; shaping stay in logical pixels while rasterization uses physical pixels.
-    (define ui-scale-factor (make-parameter 1.0))
+    ;; Logical-to-physical text scale for the current frame.  Stored directly
+    ;; to avoid per-frame parameterize / BOX_CONTINUATION_SEGMENT allocations.
+    (define *ui-scale-factor* 1.0)
+    (define (ui-scale-factor) *ui-scale-factor*)
+    (define (ui-scale-factor-set! s) (set! *ui-scale-factor* s))
 
     (define EVT-NONE 0)
     (define EVT-CLOSE 1)

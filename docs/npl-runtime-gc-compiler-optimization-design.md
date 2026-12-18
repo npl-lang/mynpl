@@ -19,6 +19,22 @@
 | 整数位运算与比较触发完整 R7RS 数值塔 | Sample 02 中 `integer-division (33)` / `exact-integer-value (23)` / `integer-quotient (22)` / `integer-modulo (17)` | 缺少 fixnum 快速路径内联与原生位运算/字节序原语 |
 | 跨动态库 Shadow-Stack / TLS 高频开销 | `_tlv_get_addr (36)` + `npl_gc_root (48)` + `restore (25)` | 每次 GC root 压栈/恢复均跨 dylib 查询动态 TLS |
 
+### 1.1 Windows 2.38 GB 进程内存转储（DMP）实测佐证
+
+对 Windows 实测运行态 `zune_music_player.DMP`（`MEM_PRIVATE COMMIT` 合计 **2,383.33 MB**）按页头魔数与对象 tag 全量统计：
+
+| 内存区域 | 占用 | 占比 | 关键发现 |
+|---|---:|---:|---|
+| **`NPLMETA0`（1,331 个 1MB arena）** | **1,375.00 MB** | **57.7%** | 含 **~570 万个 `BOX_CLOSURE`（544.5 MB）** + **~330 万个 `BOX_CONTINUATION_SEGMENT`（203.9 MB）** + 约 **626 MB** 的 48B 对象头，长期未触发 Full GC 回收 |
+| **`NPLBIBOP` 空闲/已清空页（382 页）** | **382.00 MB** | **16.0%** | 页头为 free/empty（`q1 = 0xffff00c3...`），未通过 `VirtualFree(..., MEM_DECOMMIT)` 归还 OS |
+| **`NPLBIBOP` 活跃页（165 页）** | **165.00 MB** | **6.9%** | 正常活跃小对象 |
+| **`NPLMETA1` 大对象（73 个）** | **112.00 MB** | **4.7%** | 含 50 MB 音频 `BOX_BYTEVECTOR` 等 |
+| **非 NPL 原生内存（DX12 / UI / FFmpeg / OS）** | **349.33 MB** | **14.7%** | 其中 283.6 MB 为 DX12/AMD 上传堆，16 MB 为字形图集，49.8 MB 为线程栈与 FFmpeg/CRT |
+
+补充设计要求（针对 `NPLMETA0` 与 Continuation Marks）：
+1. **`NPLMETA0` 48 字节对象头压缩与 Full GC 回收**：当前每个小对象（如 32B~64B 的 closure / continuation segment）额外携带 48B `NPLMETA0` 元数据头，空间放大近 2 倍；且 Full GC 必须能回收空 `NPLMETA0` arena 并归还 OS。
+2. **`BOX_CONTINUATION_SEGMENT`（tag 41）轻量化**：`with-continuation-mark` / `parameterize` 应优先使用栈帧内联 mark 或可被 Minor GC 回收的 young nursery 分配，避免每次动态绑定都直接落入 `NPLMETA0` 老年代。
+
 ---
 
 ## 2. P0 — GC 与内存管理架构改造

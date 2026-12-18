@@ -2,7 +2,7 @@
 (define-library (npl ui)
   (export ui-run ui-run-headless-frame ui-run-headless-ticks
           ;; Re-exports from L1 / L2
-          make-signal signal? signal-get signal-set! signal-update!
+          make-signal signal? signal-get signal-peek signal-set! signal-update!
           make-computed computed? create-effect batch untrack
           create-root on-cleanup dispose-owner!
           with-suspense with-error-boundary make-resource resource-value
@@ -239,10 +239,12 @@
                                     (signal-set! window-size-signal (vector lw lh))))
                               (if (and (> lw 0.0) (> lh 0.0))
                                   (begin
-                                    (parameterize ((ui-scale-factor scale))
+                                    (let ((prev-scale (ui-scale-factor)))
+                                      (if (not (= prev-scale scale)) (ui-scale-factor-set! scale))
                                       (scene-layout! sr lw lh)
                                       (let-values (((r g b) (decode-bg-rgb)))
-                                        (scene-paint! sr dl r g b)))
+                                        (scene-paint! sr dl r g b))
+                                      (if (not (= prev-scale scale)) (ui-scale-factor-set! prev-scale)))
                                     (if (= (ui-frame-submit h (draw-list-bytes dl)
                                                             (draw-list-length dl))
                                            0)
@@ -286,10 +288,12 @@
                     ;; text are present in the readback.
                     (ui-drain-main-queue!)
                     (ui-text-begin-frame)
-                    (parameterize ((ui-scale-factor scale))
+                    (let ((prev-scale (ui-scale-factor)))
+                      (ui-scale-factor-set! scale)
                       (scene-layout! sr (inexact width) (inexact height))
                       (let-values (((r g b) (decode-bg-rgb)))
-                        (scene-paint! sr dl r g b)))
+                        (scene-paint! sr dl r g b))
+                      (ui-scale-factor-set! prev-scale))
                     (ui-frame-submit h (draw-list-bytes dl) (draw-list-length dl))
                     (ui-headless-readback h rgba)
                     (dispose))))
@@ -406,13 +410,15 @@
                                                           (lw (/ (inexact pw) scale))
                                                           (lh (/ (inexact ph2) scale))
                                                           (nbh (max 240.0 (- lh 36.0))))
-                                                     (if (not (= nbh (untrack (lambda () (signal-get pop-body-h-sig)))))
+                                                     (if (not (= nbh (signal-peek pop-body-h-sig)))
                                                          (signal-set! pop-body-h-sig nbh))
                                                      (if (and (> lw 0.0) (> lh 0.0))
                                                          (begin
-                                                           (parameterize ((ui-scale-factor scale))
+                                                           (let ((prev-scale (ui-scale-factor)))
+                                                             (if (not (= prev-scale scale)) (ui-scale-factor-set! scale))
                                                              (scene-layout! psr lw lh)
-                                                             (scene-paint! psr pop-dl 0.102 0.106 0.122))
+                                                             (scene-paint! psr pop-dl 0.102 0.106 0.122)
+                                                             (if (not (= prev-scale scale)) (ui-scale-factor-set! prev-scale)))
                                                            (if (= (ui-frame-submit ph (draw-list-bytes pop-dl)
                                                                                    (draw-list-length pop-dl))
                                                                   0)

@@ -8,7 +8,7 @@
 ;   - Context snapshot propagation via current-parameterization
 ;   - Suspense & ErrorBoundary via (npl control prompts)
 (define-library (npl ui signal)
-  (export make-signal signal? signal-get signal-set! signal-update!
+  (export make-signal signal? signal-get signal-peek signal-set! signal-update!
           make-computed computed?
           create-effect batch untrack
           create-root create-owner dispose-owner! on-cleanup current-owner
@@ -17,25 +17,21 @@
           make-resource resource? resource-state resource-value resource-error
           resource-resolve! resource-reject! resource-refetch!)
   (import (except (scheme base) make-parameter)
-          (npl control marks)
-          (npl control parameters)
           (npl control prompts)
           (npl control thread-locals)
           (npl list))
   (begin
-    ;; Continuation mark keys (no global mutable current-observer hacks).
-    (define observer-mark-key (make-continuation-mark-key 'npl-ui-observer))
-    (define owner-mark-key (make-continuation-mark-key 'npl-ui-owner))
-
-    ;; Nested batch depth parameter (thread-local dynamic extent).
-    (define batch-depth (make-thread-parameter 0))
-
-    ;; Per-thread scheduler state: pending effect queue + flushing flag.
+    ;; Per-thread scheduler & reactive context state (stored in a single
+    ;; thread-local record to avoid allocating BOX_CONTINUATION_SEGMENT /
+    ;; BOX_WIND_FRAME / closures on every signal read, effect, or batch).
     (define-record-type <ui-sched>
-      (%make-ui-sched pending flushing?)
+      (%make-ui-sched pending flushing? observer owner batch-depth)
       ui-sched?
       (pending sched-pending sched-pending-set!)
-      (flushing? sched-flushing? sched-flushing-set!))
+      (flushing? sched-flushing? sched-flushing-set!)
+      (observer sched-observer sched-observer-set!)
+      (owner sched-owner sched-owner-set!)
+      (batch-depth sched-batch-depth sched-batch-depth-set!))
 
     (define ui-sched-tl (make-thread-local #f))
 
@@ -43,7 +39,7 @@
       (let ((s (tlref ui-sched-tl)))
         (if s
             s
-            (let ((ns (%make-ui-sched '() #f)))
+            (let ((ns (%make-ui-sched '() #f #f #f 0)))
               (tlset! ui-sched-tl ns)
               ns))))
 
@@ -96,10 +92,10 @@
       (node handle-node))
 
     (define (current-observer)
-      (continuation-mark-set-first #f observer-mark-key #f))
+      (sched-observer (current-sched)))
 
     (define (current-owner)
-      (continuation-mark-set-first #f owner-mark-key #f))
+      (sched-owner (current-sched)))
 
     (define (memq? item lst)
       (and (memq item lst) #t))
@@ -129,11 +125,11 @@
                  (eff-deps-set! obs (cons (cons source-node ver) (eff-deps obs)))))))))
 
     (define (unlink-deps! obs deps)
-      (for-each
-        (lambda (pair)
-          (let ((src (car pair)))
-            (node-subs-set! src (delete obs (node-subs src) eq?))))
-        deps))
+      (let loop ((d deps))
+        (if (pair? d)
+            (let ((src (caar d)))
+              (node-subs-set! src (delete obs (node-subs src) eq?))
+              (loop (cdr d))))))
 
     ;; Push phase: mark direct downstream dirty, transitive downstream check,
     ;; and schedule affected effects without recomputing values yet.
@@ -141,27 +137,28 @@
       (if (and (not (eff-disposed? eff)) (not (eff-queued? eff)))
           (let ((sched (current-sched)))
             (eff-queued-set! eff #t)
-            (sched-pending-set! sched (append (sched-pending sched) (list eff))))))
+            (sched-pending-set! sched (cons eff (sched-pending sched))))))
 
     (define (propagate-mark! subs next-state)
-      (for-each
-        (lambda (sub)
-          (cond
-            ((%ui-computed? sub)
-             (let ((st (comp-state sub)))
-               (if (or (eq? st 'clean)
-                       (and (eq? st 'check) (eq? next-state 'dirty)))
-                   (begin
-                     (comp-state-set! sub next-state)
-                     (propagate-mark! (comp-subs sub) 'check)))))
-            ((%ui-effect? sub)
-             (if (not (eff-disposed? sub))
-                 (begin
-                   (if (or (eq? (eff-state sub) 'clean)
-                           (and (eq? (eff-state sub) 'check) (eq? next-state 'dirty)))
-                       (eff-state-set! sub next-state))
-                   (enqueue-effect! sub))))))
-        subs))
+      (let loop ((s subs))
+        (if (pair? s)
+            (let ((sub (car s)))
+              (cond
+                ((%ui-computed? sub)
+                 (let ((st (comp-state sub)))
+                   (if (or (eq? st 'clean)
+                           (and (eq? st 'check) (eq? next-state 'dirty)))
+                       (begin
+                         (comp-state-set! sub next-state)
+                         (propagate-mark! (comp-subs sub) 'check)))))
+                ((%ui-effect? sub)
+                 (if (not (eff-disposed? sub))
+                     (begin
+                       (if (or (eq? (eff-state sub) 'clean)
+                               (and (eq? (eff-state sub) 'check) (eq? next-state 'dirty)))
+                           (eff-state-set! sub next-state))
+                       (enqueue-effect! sub)))))
+              (loop (cdr s))))))
 
     ;; Pull phase: verify dependencies lazily (Glitch-Free).
     (define (deps-changed? deps)
@@ -190,19 +187,21 @@
                  (comp-state-set! comp 'clean)
                  (comp-val comp))))
           (else
-           ;; 'dirty: recompute under observer mark
+           ;; 'dirty: recompute under observer context
            (unlink-deps! comp (comp-deps comp))
            (comp-deps-set! comp '())
-           (let ((new-val
-                  (with-continuation-mark observer-mark-key comp
-                    ((comp-thunk comp)))))
-             (let ((changed? (or (= (comp-ver comp) 0)
-                                 (not ((comp-eq comp) (comp-val comp) new-val)))))
-               (comp-val-set! comp new-val)
-               (if changed?
-                   (comp-ver-set! comp (+ (comp-ver comp) 1)))
-               (comp-state-set! comp 'clean)
-               new-val))))))
+           (let* ((sched (current-sched))
+                  (prev-obs (sched-observer sched)))
+             (sched-observer-set! sched comp)
+             (let ((new-val ((comp-thunk comp))))
+               (sched-observer-set! sched prev-obs)
+               (let ((changed? (or (= (comp-ver comp) 0)
+                                   (not ((comp-eq comp) (comp-val comp) new-val)))))
+                 (comp-val-set! comp new-val)
+                 (if changed?
+                     (comp-ver-set! comp (+ (comp-ver comp) 1)))
+                 (comp-state-set! comp 'clean)
+                 new-val)))))))
 
     (define (run-effect! eff)
       (if (not (eff-disposed? eff))
@@ -213,32 +212,34 @@
                      ((eq? st 'check) (deps-changed? (eff-deps eff)))
                      (else #f))))
               (if should-run?
-                  (begin
+                  (let* ((sched (current-sched))
+                         (prev-obs (sched-observer sched)))
                     (unlink-deps! eff (eff-deps eff))
                     (eff-deps-set! eff '())
                     (eff-state-set! eff 'clean)
-                    (with-continuation-mark observer-mark-key eff
-                      ((eff-thunk eff))))
+                    (sched-observer-set! sched eff)
+                    ((eff-thunk eff))
+                    (sched-observer-set! sched prev-obs))
                   (eff-state-set! eff 'clean))))))
 
     (define (flush-effects!)
       (let ((sched (current-sched)))
-        (if (and (= (batch-depth) 0) (not (sched-flushing? sched)))
-            (dynamic-wind
-              (lambda () (sched-flushing-set! sched #t))
-              (lambda ()
-                (let loop ()
-                  (let ((queue (sched-pending sched)))
-                    (if (not (null? queue))
-                        (begin
-                          (sched-pending-set! sched '())
-                          (for-each
-                            (lambda (eff)
-                              (eff-queued-set! eff #f)
-                              (run-effect! eff))
-                            queue)
-                          (loop))))))
-              (lambda () (sched-flushing-set! sched #f))))))
+        (if (and (= (sched-batch-depth sched) 0) (not (sched-flushing? sched)))
+            (begin
+              (sched-flushing-set! sched #t)
+              (let loop ()
+                (let ((queue (sched-pending sched)))
+                  (if (not (null? queue))
+                      (begin
+                        (sched-pending-set! sched '())
+                        (let run-loop ((q (reverse queue)))
+                          (if (pair? q)
+                              (let ((eff (car q)))
+                                (eff-queued-set! eff #f)
+                                (run-effect! eff)
+                                (run-loop (cdr q)))))
+                        (loop)))))
+              (sched-flushing-set! sched #f)))))
 
     ;; Public Signal / Computed / Effect API
     (define (make-signal initial . opt-eq)
@@ -266,6 +267,17 @@
         ((procedure? x) (x))
         (else (error "signal-get: expected signal or computed" x))))
 
+    ;; Zero-allocation untracked read (avoids untrack + lambda closure)
+    (define (signal-peek x)
+      (cond
+        ((signal? x) (sig-val (handle-node x)))
+        ((computed? x)
+         (let ((node (handle-node x)))
+           (pull-computed! node)
+           (comp-val node)))
+        ((procedure? x) (x))
+        (else (error "signal-peek: expected signal or computed" x))))
+
     (define (signal-set! sig new-val)
       (if (not (signal? sig))
           (error "signal-set!: expected signal" sig))
@@ -279,8 +291,7 @@
         new-val))
 
     (define (signal-update! sig fn)
-      (let ((cur (untrack (lambda () (signal-get sig)))))
-        (signal-set! sig (fn cur))))
+      (signal-set! sig (fn (signal-peek sig))))
 
     (define (make-computed thunk . opt-eq)
       (let* ((eqp (if (null? opt-eq) equal? (car opt-eq)))
@@ -308,15 +319,21 @@
         (lambda () (dispose-effect! eff))))
 
     (define (untrack thunk)
-      (with-continuation-mark observer-mark-key #f
-        (thunk)))
+      (let* ((sched (current-sched))
+             (prev (sched-observer sched)))
+        (sched-observer-set! sched #f)
+        (let ((res (thunk)))
+          (sched-observer-set! sched prev)
+          res)))
 
     (define (batch thunk)
-      (let ((res #f))
-        (parameterize ((batch-depth (+ (batch-depth) 1)))
-          (set! res (thunk)))
-        (flush-effects!)
-        res))
+      (let* ((sched (current-sched))
+             (prev (sched-batch-depth sched)))
+        (sched-batch-depth-set! sched (+ prev 1))
+        (let ((res (thunk)))
+          (sched-batch-depth-set! sched prev)
+          (flush-effects!)
+          res)))
 
     ;; Owner lifecycle tree
     (define (create-owner)
@@ -347,9 +364,13 @@
 
     (define (create-root fn)
       (let* ((own (%make-ui-owner #f '() '() '() #f))
-             (dispose (lambda () (dispose-owner! own))))
-        (with-continuation-mark owner-mark-key own
-          (fn dispose))))
+             (dispose (lambda () (dispose-owner! own)))
+             (sched (current-sched))
+             (prev (sched-owner sched)))
+        (sched-owner-set! sched own)
+        (let ((res (fn dispose)))
+          (sched-owner-set! sched prev)
+          res)))
 
     ;; Context snapshot across async / event boundaries uses the canonical
     ;; (npl control parameters) operations directly; callers import them.
@@ -359,20 +380,40 @@
     (define error-boundary-prompt-tag (make-continuation-prompt-tag 'npl-ui-error))
 
     (define (with-suspense fallback-thunk body-thunk)
-      (call-with-continuation-prompt
-        body-thunk
-        suspense-prompt-tag
-        (lambda _ (fallback-thunk))))
+      (let* ((sched (current-sched))
+             (saved-obs (sched-observer sched))
+             (saved-own (sched-owner sched))
+             (saved-bd (sched-batch-depth sched))
+             (saved-fl (sched-flushing? sched)))
+        (call-with-continuation-prompt
+          body-thunk
+          suspense-prompt-tag
+          (lambda _
+            (sched-observer-set! sched saved-obs)
+            (sched-owner-set! sched saved-own)
+            (sched-batch-depth-set! sched saved-bd)
+            (sched-flushing-set! sched saved-fl)
+            (fallback-thunk)))))
 
     (define (with-error-boundary handler body-thunk)
-      (call-with-continuation-prompt
-        (lambda ()
-          (with-exception-handler
-            (lambda (err)
-              (abort-current-continuation error-boundary-prompt-tag err))
-            body-thunk))
-        error-boundary-prompt-tag
-        handler))
+      (let* ((sched (current-sched))
+             (saved-obs (sched-observer sched))
+             (saved-own (sched-owner sched))
+             (saved-bd (sched-batch-depth sched))
+             (saved-fl (sched-flushing? sched)))
+        (call-with-continuation-prompt
+          (lambda ()
+            (with-exception-handler
+              (lambda (err)
+                (abort-current-continuation error-boundary-prompt-tag err))
+              body-thunk))
+          error-boundary-prompt-tag
+          (lambda (err)
+            (sched-observer-set! sched saved-obs)
+            (sched-owner-set! sched saved-own)
+            (sched-batch-depth-set! sched saved-bd)
+            (sched-flushing-set! sched saved-fl)
+            (handler err)))))
 
     ;; Async Resource backed by Signals + Suspense abort
     (define-record-type <ui-resource>
