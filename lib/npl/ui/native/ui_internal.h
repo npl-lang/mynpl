@@ -64,7 +64,9 @@ typedef enum {
     NPL_UI_KEY_HOME = 260,
     NPL_UI_KEY_END = 261,
     NPL_UI_KEY_PAGE_UP = 262,
-    NPL_UI_KEY_PAGE_DOWN = 263
+    NPL_UI_KEY_PAGE_DOWN = 263,
+    NPL_UI_KEY_ALT = 264,
+    NPL_UI_KEY_F12 = 290
 } NplUiKeyCode;
 
 /* Wire-format event record: 32 bytes, little-endian. */
@@ -218,6 +220,8 @@ int32_t npl_ui_image_create(uint32_t w, uint32_t h, const uint8_t *rgba,
 int32_t npl_ui_image_destroy(int32_t id);
 int npl_ui_image_get(int32_t id, uint32_t *w, uint32_t *h,
                      const uint8_t **pixels, size_t *len);
+int npl_ui_image_get_gen(int32_t id, uint32_t *w, uint32_t *h,
+                         const uint8_t **pixels, size_t *len, uint32_t *gen);
 
 /* Native window surface descriptor passed to GPU backend. */
 typedef enum {
@@ -247,6 +251,9 @@ typedef struct {
     int (*resize)(NplUiGpuContext *ctx, uint32_t width, uint32_t height);
     int (*upload_atlas)(NplUiGpuContext *ctx, const uint8_t *rgba_pixels,
                         uint32_t width, uint32_t height);
+    int (*upload_atlas_rows)(NplUiGpuContext *ctx, const uint8_t *rgba_pixels,
+                             uint32_t width, uint32_t height,
+                             uint32_t y0, uint32_t row_count);
     int (*submit_frame)(NplUiGpuContext *ctx, const uint8_t *cmd_bytes,
                         size_t cmd_len, float logical_w, float logical_h,
                         float scale);
@@ -296,6 +303,7 @@ NplUiPlatformWindow *npl_ui_platform_create_window(
 void npl_ui_platform_destroy_window(NplUiPlatformWindow *win);
 void npl_ui_platform_get_size(NplUiPlatformWindow *win, int *out_w, int *out_h,
                               float *out_scale);
+int npl_ui_platform_is_visible(NplUiPlatformWindow *win);
 void npl_ui_platform_poll_events(NplUiPlatformWindow *win);
 void npl_ui_platform_wait_events(NplUiPlatformWindow *win, int timeout_ms);
 void npl_ui_platform_wake(NplUiPlatformWindow *win);
@@ -315,6 +323,10 @@ int npl_ui_platform_clipboard_get(NplUiPlatformWindow *win, char *out_utf8,
                                   size_t cap);
 int npl_ui_platform_clipboard_set(NplUiPlatformWindow *win, const char *utf8,
                                   size_t len);
+#ifdef __APPLE__
+void *npl_ui_platform_autorelease_push(void);
+void npl_ui_platform_autorelease_pop(void *pool);
+#endif
 
 /* Generation-tagged window/headless handle table. */
 typedef struct {
@@ -329,6 +341,9 @@ typedef struct {
     NplUiPlatformWindow *platform;
     NplUiGpuContext *gpu;
     const NplUiGpuBackend *backend;
+    uint64_t atlas_version;
+    uint64_t atlas_reset_gen;
+    uint32_t atlas_synced_y;
     NplUiEventQueue eq;
 } NplUiWindowSlot;
 
@@ -378,7 +393,7 @@ int npl_ui_layout_solve(const uint8_t *in_nodes, size_t in_len,
  * Nodes are keyed by the Scheme scene-node id; the pool never stores NPL
  * heap pointers. */
 typedef struct {
-    float radius;
+    float radius;               /* top-left radius (r0) */
     float border_w;
     float shadow_blur;
     uint32_t bg, bg2, border, shadow;
@@ -394,6 +409,9 @@ typedef struct {
     uint32_t glass_rim;
     int32_t glass;
     int32_t corner_style;       /* -1 = use the scene default, 0/1 explicit */
+    float r1, r2, r3;           /* top-right, bottom-right, bottom-left; <0 => use radius */
+    float shadow_ox;            /* shadow horizontal offset */
+    float shadow_oy;            /* shadow vertical offset */
 } NplUiNodeStyle;
 
 typedef struct {
@@ -434,6 +452,15 @@ typedef struct {
         float freq;
         float phase;
     } osc[4];
+    /* Four cubic-bezier timed tween channels (M3/Fluent/Carbon easing curves). */
+    struct {
+        int active;
+        float start;
+        float target;
+        float elapsed;
+        float duration;
+        float x1, y1, x2, y2;
+    } tween[4];
 } NplUiSceneNode;
 
 int npl_ui_scene_node_create(int32_t id, int32_t kind);
@@ -469,6 +496,9 @@ int npl_ui_scene_oscillate_stop(int32_t id, int32_t channel);
 int npl_ui_scene_animate_spring_vel(int32_t id, int32_t channel, float pos,
                                     float vel, float target, float stiffness,
                                     float damping);
+int npl_ui_scene_animate_tween(int32_t id, int32_t channel, float target,
+                               float duration, float x1, float y1,
+                               float x2, float y2);
 void npl_ui_scene_set_corner_style(int32_t corner);
 int npl_ui_scene_tick(float dt);
 int npl_ui_scene_active_anims(void);
@@ -497,6 +527,46 @@ int npl_ui_text_shape_utf8(const char *utf8, size_t len, float font_size,
 void npl_ui_text_frame_begin(void);
 void npl_ui_text_frame_end(void);
 int npl_ui_text_sync_atlas(NplUiGpuContext *gpu,
-                           const NplUiGpuBackend *backend);
+                           const NplUiGpuBackend *backend,
+                           uint64_t *synced_version,
+                           uint64_t *synced_reset_gen,
+                           uint32_t *synced_y);
+
+
+/* 5-band parametric biquad Equalizer (ui_eq.c). */
+typedef struct {
+    float gain_db;
+    float b0, b1, b2, a1, a2;
+    float z1[2], z2[2];
+} NplUiEqBand;
+
+typedef struct {
+    float sample_rate;
+    int active;
+    NplUiEqBand bands[5];
+} NplUiEqState;
+
+void npl_ui_aeq_init(NplUiEqState *eq, float sample_rate);
+void npl_ui_aeq_set_gains(NplUiEqState *eq, const float gains_db[5]);
+void npl_ui_aeq_process_s16(NplUiEqState *eq, int16_t *pcm, int frames);
+
+/* FFmpeg media engine (video encoding, streaming audio, image decoding). */
+int32_t npl_ui_media_available(void);
+int32_t npl_ui_video_encoder_open(const char *path, int32_t width,
+                                  int32_t height, int32_t fps,
+                                  int32_t bitrate);
+int32_t npl_ui_video_encoder_write_frame(int32_t handle, const uint8_t *rgba,
+                                         size_t rgba_len, int32_t stride);
+int32_t npl_ui_video_encoder_close(int32_t handle);
+int32_t npl_ui_audio_open(const char *url);
+int32_t npl_ui_audio_play(int32_t handle);
+int32_t npl_ui_audio_pause(int32_t handle);
+int32_t npl_ui_audio_seek(int32_t handle, double seconds);
+int32_t npl_ui_audio_set_volume(int32_t handle, float vol);
+int32_t npl_ui_audio_set_eq(int32_t handle, float b0, float b1, float b2, float b3, float b4);
+int32_t npl_ui_audio_close(int32_t handle);
+int32_t npl_ui_audio_status(int32_t handle, uint8_t *out, size_t out_len);
+int32_t npl_ui_media_decode_image(const uint8_t *data, size_t len,
+                                  int32_t target_w, int32_t target_h);
 
 #endif /* NPL_UI_INTERNAL_H */

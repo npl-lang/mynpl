@@ -44,6 +44,7 @@ struct NplUiPlatformWindow {
     float scale;
     NplUiLiveResizeFn live_cb;
     void *live_userdata;
+    volatile int wake_pending;
 };
 
 static uint32_t macos_mods(NSEventModifierFlags flags)
@@ -73,6 +74,7 @@ static int32_t macos_translate_keycode(unsigned short kc)
         case 119: return NPL_UI_KEY_END;
         case 116: return NPL_UI_KEY_PAGE_UP;
         case 121: return NPL_UI_KEY_PAGE_DOWN;
+        case 111: return NPL_UI_KEY_F12;
         default: return (int32_t)kc;
     }
 }
@@ -82,29 +84,30 @@ static int macos_is_special_keycode(unsigned short kc)
     switch (kc) {
         case 51: case 48: case 36: case 53: case 49: case 117:
         case 123: case 124: case 126: case 125:
-        case 115: case 119: case 116: case 121:
+        case 115: case 119: case 116: case 121: case 111:
             return 1;
         default:
             return 0;
     }
 }
 
-/* Command/control shortcuts need their character code (A=65, Z=90), not the
- * physical hardware key code, so Scheme can share the same Ctrl/Cmd logic on
- * every platform. */
+/* Map special keys to NPL_UI_KEY_* constants and all other keys to uppercase
+ * ASCII character codes (never raw macOS hardware keyCodes 0..127, which would
+ * collide with NPL_UI_KEY_BACKSPACE=8 ('c'), TAB=9 ('v'), ENTER=13 ('w'), etc.). */
 static int32_t macos_event_keycode(NSEvent *event, NSUInteger mods)
 {
+    (void)mods;
     unsigned short kc = [event keyCode];
-    int32_t code = macos_translate_keycode(kc);
-    if ((mods & (NSEventModifierFlagCommand | NSEventModifierFlagControl)) &&
-        !macos_is_special_keycode(kc)) {
-        NSString *chars = [event charactersIgnoringModifiers];
-        if ([chars length] == 1) {
-            unichar ch = [chars characterAtIndex:0];
-            if (ch < 128) return (int32_t)(ch >= 'a' && ch <= 'z' ? ch - 32 : ch);
-        }
+    if (macos_is_special_keycode(kc)) {
+        return macos_translate_keycode(kc);
     }
-    return code;
+    NSString *chars = [event charactersIgnoringModifiers];
+    if ([chars length] == 1) {
+        unichar ch = [chars characterAtIndex:0];
+        if (ch >= 'a' && ch <= 'z') return (int32_t)(ch - 32);
+        if (ch >= 33 && ch < 127) return (int32_t)ch;
+    }
+    return 0x10000 | (int32_t)kc;
 }
 
 @implementation NplUiWindowDelegate
@@ -168,6 +171,9 @@ static int32_t macos_event_keycode(NSEvent *event, NSUInteger mods)
 - (void)windowDidBecomeKey:(NSNotification *)notification
 {
     (void)notification;
+    if (owner && owner->window && owner->view) {
+        [owner->window makeFirstResponder:owner->view];
+    }
     if (eq) {
         NplUiEvent ev;
         memset(&ev, 0, sizeof(ev));
@@ -267,23 +273,35 @@ static int32_t macos_event_keycode(NSEvent *event, NSUInteger mods)
     ev.type = NPL_UI_EVT_MOUSE_WHEEL;
     ev.mods = macos_mods([event modifierFlags]);
     ev.a = 0;
-    ev.b = [event hasPreciseScrollingDeltas] ? 1 : 0;
-    ev.f0 = (float)[event scrollingDeltaX];
-    ev.f1 = (float)[event scrollingDeltaY];
+    BOOL precise = [event hasPreciseScrollingDeltas];
+    float mult = precise ? 1.0f : 18.0f;
+    ev.b = precise ? 1 : 0;
+    ev.f0 = (float)[event scrollingDeltaX] * mult;
+    ev.f1 = (float)[event scrollingDeltaY] * mult;
     npl_ui_eq_push(eq, &ev, NULL, 0);
 }
 
 - (void)keyDown:(NSEvent *)event
 {
-    NplUiEvent ev;
     NSUInteger mods = [event modifierFlags];
+    BOOL isShortcut = (mods & (NSEventModifierFlagCommand | NSEventModifierFlagControl)) != 0;
+    BOOL hadMarked = [self hasMarkedText];
+    if (!isShortcut) {
+        [self interpretKeyEvents:@[event]];
+    }
+    /* If an IME composition session was active before or after interpretKeyEvents:
+     * (e.g. Backspace/Delete editing pinyin), do not also dispatch KEY_DOWN to the
+     * committed text buffer. */
+    if (hadMarked || [self hasMarkedText]) {
+        return;
+    }
+    NplUiEvent ev;
     memset(&ev, 0, sizeof(ev));
     ev.type = NPL_UI_EVT_KEY_DOWN;
     ev.a = macos_event_keycode(event, mods);
     ev.b = (int32_t)[event keyCode];
     ev.mods = macos_mods(mods);
     npl_ui_eq_push(eq, &ev, NULL, 0);
-    [self interpretKeyEvents:@[event]];
 }
 
 - (void)keyUp:(NSEvent *)event
@@ -374,8 +392,13 @@ NplUiPlatformWindow *npl_ui_platform_create_window(
         CGFloat sc;
 
         if (![NSThread isMainThread]) return NULL;
+        static BOOL g_app_launched = NO;
         [NSApplication sharedApplication];
         [NSApp setActivationPolicy:NSApplicationActivationPolicyRegular];
+        if (!g_app_launched) {
+            [NSApp finishLaunching];
+            g_app_launched = YES;
+        }
 
         win = (NplUiPlatformWindow *)calloc(1, sizeof(*win));
         if (!win) return NULL;
@@ -460,16 +483,31 @@ void npl_ui_platform_get_size(NplUiPlatformWindow *win, int *out_w, int *out_h,
     if (out_scale) *out_scale = win->scale;
 }
 
+int npl_ui_platform_is_visible(NplUiPlatformWindow *win)
+{
+    if (!win || !win->window) return 0;
+    @autoreleasepool {
+        if (![win->window isVisible] || [win->window isMiniaturized]) return 0;
+        if (([win->window occlusionState] & NSWindowOcclusionStateVisible) == 0) return 0;
+        return 1;
+    }
+}
+
 void npl_ui_platform_poll_events(NplUiPlatformWindow *win)
 {
-    (void)win;
+    if (win) {
+        __atomic_store_n(&win->wake_pending, 0, __ATOMIC_RELEASE);
+    }
     @autoreleasepool {
         NSEvent *e;
-        while ((e = [NSApp nextEventMatchingMask:NSEventMaskAny
+        int drained = 0;
+        while (drained < 256 &&
+               (e = [NSApp nextEventMatchingMask:NSEventMaskAny
                                        untilDate:[NSDate distantPast]
                                           inMode:NSDefaultRunLoopMode
                                          dequeue:YES]) != nil) {
             [NSApp sendEvent:e];
+            drained++;
         }
         [NSApp updateWindows];
     }
@@ -493,6 +531,11 @@ void npl_ui_platform_wait_events(NplUiPlatformWindow *win, int timeout_ms)
 void npl_ui_platform_wake(NplUiPlatformWindow *win)
 {
     NplUiEventQueue *eq = win ? win->eq : NULL;
+    if (win) {
+        if (__atomic_exchange_n(&win->wake_pending, 1, __ATOMIC_ACQ_REL) != 0) {
+            return;
+        }
+    }
     dispatch_async(dispatch_get_main_queue(), ^{
         if (eq) {
             NplUiEvent ev;
@@ -608,6 +651,19 @@ int npl_ui_platform_clipboard_set(NplUiPlatformWindow *win, const char *utf8,
         [pb clearContents];
         return [pb setString:str forType:NSPasteboardTypeString] ? 0 : -1;
     }
+}
+
+extern void *objc_autoreleasePoolPush(void);
+extern void objc_autoreleasePoolPop(void *pool);
+
+void *npl_ui_platform_autorelease_push(void)
+{
+    return objc_autoreleasePoolPush();
+}
+
+void npl_ui_platform_autorelease_pop(void *pool)
+{
+    if (pool) objc_autoreleasePoolPop(pool);
 }
 
 #endif /* __APPLE__ */

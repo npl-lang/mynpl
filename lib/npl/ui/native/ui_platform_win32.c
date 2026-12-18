@@ -8,6 +8,12 @@
 #ifndef WIN32_LEAN_AND_MEAN
 #define WIN32_LEAN_AND_MEAN
 #endif
+#ifndef UNICODE
+#define UNICODE
+#endif
+#ifndef _UNICODE
+#define _UNICODE
+#endif
 #include <windows.h>
 #include <windowsx.h>
 #include <imm.h>
@@ -62,6 +68,10 @@ static int32_t win32_translate_vk(WPARAM vk)
         case VK_END: return NPL_UI_KEY_END;
         case VK_PRIOR: return NPL_UI_KEY_PAGE_UP;
         case VK_NEXT: return NPL_UI_KEY_PAGE_DOWN;
+        case VK_MENU:
+        case VK_LMENU:
+        case VK_RMENU: return NPL_UI_KEY_ALT;
+        case VK_F12: return NPL_UI_KEY_F12;
         default: return (int32_t)vk;
     }
 }
@@ -380,6 +390,13 @@ void npl_ui_platform_get_size(NplUiPlatformWindow *win, int *out_w, int *out_h,
     if (out_w) *out_w = win->width;
     if (out_h) *out_h = win->height;
     if (out_scale) *out_scale = win->scale;
+}
+
+int npl_ui_platform_is_visible(NplUiPlatformWindow *win)
+{
+    if (!win || !win->hwnd) return 0;
+    if (!IsWindowVisible(win->hwnd) || IsIconic(win->hwnd)) return 0;
+    return 1;
 }
 
 void npl_ui_platform_poll_events(NplUiPlatformWindow *win)

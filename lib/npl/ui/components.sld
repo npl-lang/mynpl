@@ -5,7 +5,7 @@
 ;   ui-select, ui-tabs, ui-split-pane, ui-tree-view, ui-data-table,
 ;   ui-menu, ui-dialog, ui-toast
 (define-library (npl ui components)
-  (export ui-icon ui-button ui-text-input ui-text-area ui-checkbox ui-switch ui-slider
+  (export ui-icon ui-button ui-text-input ui-password-input ui-text-area ui-checkbox ui-switch ui-slider
           ui-select ui-tabs ui-split-pane ui-tree-view ui-data-table
           ui-menu ui-dialog ui-toast glass-panel surface-panel)
   (import (scheme base)
@@ -116,15 +116,24 @@
                         wrap none)
                        ,label)))))))
 
-    ;; Internal helper shared by ui-text-input and ui-text-area:
+    (define (mask-password-str s)
+      (make-string (string-length s) #\•))
+
+    ;; Internal helper shared by ui-text-input, ui-password-input and ui-text-area:
     ;; Draws selection highlight, caret bar, and syncs OS IME candidate rect.
-    (define (make-text-field text-buf placeholder multiline? min-h)
-      (let* ((focused (make-signal #f))
+    (define (make-text-field text-buf placeholder multiline? min-h . opts)
+      (let* ((borderless? (if (pair? opts) (car opts) #f))
+             (show-gutter? (if (and (pair? opts) (pair? (cdr opts))) (cadr opts) multiline?))
+             (mask? (if (and (pair? opts) (pair? (cdr opts)) (pair? (cddr opts)))
+                        (car (cddr opts)) #f))
+             (focused (make-signal #f))
              (display-str
               (make-computed
                 (lambda ()
-                  (let ((t (text-buffer-text text-buf))
-                        (pre (text-buffer-preedit text-buf)))
+                  (let* ((raw-t (text-buffer-text text-buf))
+                         (raw-pre (text-buffer-preedit text-buf))
+                         (t (if mask? (mask-password-str raw-t) raw-t))
+                         (pre (if mask? (mask-password-str raw-pre) raw-pre)))
                     (if (and (= (string-length t) 0) (= (string-length pre) 0))
                         placeholder
                         (if (> (string-length pre) 0)
@@ -132,18 +141,19 @@
                             t))))))
              (node
               (mount-vnode
-                `(box (padding (8 12)
-                       min-height ,min-h
+                `(box (padding ,(if borderless? (if multiline? '(6 10) '(4 6)) '(8 12))
+                       min-height ,(if borderless? (if multiline? min-h 28) min-h)
                        flex ,(if multiline? 1 0)
                        focusable #t
                        clip #t
-                       radius ,(lambda () (theme-token 'radius-sm 4.0))
-                       bg ,(lambda () (theme-token 'surface))
-                       border-width ,(lambda () (if (signal-get focused) 2.0 1.0))
-                       border-color ,(lambda ()
-                                       (if (signal-get focused)
-                                           (theme-token 'border-focus)
-                                           (theme-token 'border))))
+                       radius ,(if borderless? 0.0 (lambda () (theme-token 'radius-sm 4.0)))
+                       bg ,(if borderless? 0 (lambda () (theme-token 'surface)))
+                       border-width ,(if borderless? 0.0 (lambda () (if (signal-get focused) 2.0 1.0)))
+                       border-color ,(if borderless? 0
+                                         (lambda ()
+                                           (if (signal-get focused)
+                                               (theme-token 'border-focus)
+                                               (theme-token 'border)))))
                    (text (font-size ,(lambda () (theme-token 'font-md 14.0))
                           color ,(lambda ()
                                    (if (= (string-length (text-buffer-text text-buf)) 0)
@@ -157,22 +167,25 @@
                    (anc (untrack (lambda () (text-buffer-anchor text-buf))))
                    (focused? (untrack (lambda () (signal-get focused))))
                    (fs (untrack (lambda () (theme-token 'font-md 14.0))))
-                   (lh (* fs 1.35))
-                   (pad-l (if multiline? 40.0 12.0))
+                   (lh (ceiling (* fs 1.38)))
+                   (fam (if show-gutter? 1 0))
+                   (pad-t (if borderless? (if multiline? 6.0 4.0) 8.0))
+                   (pad-l (+ (if borderless? (if multiline? 10.0 6.0) 12.0)
+                             (if show-gutter? 28.0 0.0)))
                    (sel-col (untrack (lambda () (theme-token 'selection #x3B82F666))))
                    (caret-col (untrack (lambda () (theme-token 'accent #x3B82F6FF))))
                    (text-col (untrack (lambda () (theme-token 'text))))
                    (muted-col (untrack (lambda () (theme-token 'text-muted))))
                    (lines (text-buffer-lines text-buf)))
               (let-values (((ln col) (text-buffer-cursor-line-col text-buf)))
-                ;; Mono line-number gutter, always visible in a text area.
-                (if multiline?
+                ;; Mono line-number gutter, visible when show-gutter? is enabled.
+                (if show-gutter?
                     (let loop ((i 0))
                       (if (< i (length lines))
                           (let* ((num (number->string (+ i 1)))
                                  (gx (max 6.0 (- pad-l 10.0
                                                  (* 6.6 (string-length num))))))
-                            (draw-text! dl num (+ x gx) (+ y 8.0 (* i lh))
+                            (draw-text! dl num (+ x gx) (+ y pad-t (* i lh))
                                         11.0 400
                                         (if (and focused? (= i ln)) text-col muted-col)
                                         (- pad-l 8.0) 0 1)
@@ -181,7 +194,7 @@
                     (begin
                       ;; Current-line wash.
                       (if multiline?
-                          (draw-quad! dl (+ x pad-l) (+ y 8.0 (* ln lh))
+                          (draw-quad! dl (+ x pad-l) (+ y pad-t (* ln lh))
                                       (max 4.0 (- w pad-l 12.0)) lh
                                       #xFFFFFF0A 2.0))
                       ;; Multi-line selection is painted per line so wrapped
@@ -198,16 +211,16 @@
                                          (a (max ls sel-start))
                                          (b (min le sel-end)))
                                     (if (< a b)
-                                        (let* ((x1 (+ x pad-l (text-x-for-col line (- a ls) fs 400)))
-                                               (x2 (+ x pad-l (text-x-for-col line (- b ls) fs 400))))
-                                          (draw-quad! dl x1 (+ y 8.0 (* i lh))
+                                        (let* ((x1 (+ x pad-l (text-x-for-col line (- a ls) fs 400 fam)))
+                                               (x2 (+ x pad-l (text-x-for-col line (- b ls) fs 400 fam))))
+                                          (draw-quad! dl x1 (+ y pad-t (* i lh))
                                                       (max 2.0 (- x2 x1)) lh sel-col 2.0)))
                                     (loop (+ i 1)))))))
                       (let* ((line-text (if (< ln (length lines))
                                             (list-ref lines ln)
                                             ""))
-                             (cx (+ x pad-l (text-x-for-col line-text col fs 400)))
-                             (cy (+ y 8.0 (* ln lh))))
+                             (cx (+ x pad-l (text-x-for-col line-text col fs 400 fam)))
+                             (cy (+ y pad-t (* ln lh))))
                         (draw-quad! dl cx cy 2.0 lh caret-col 1.0)
                         (let ((wh (ui-current-window-handle)))
                           (if (and wh (> wh 0) (ui-native-available?))
@@ -232,15 +245,19 @@
             (let* ((mx (cadr ev))
                    (my (list-ref ev 2))
                    (fs (untrack (lambda () (theme-token 'font-md 14.0))))
-                   (lh (* fs 1.35)))
+                   (lh (ceiling (* fs 1.38)))
+                   (fam (if show-gutter? 1 0))
+                   (pad-t (if borderless? (if multiline? 6.0 4.0) 8.0))
+                   (pad-l (+ (if borderless? (if multiline? 10.0 6.0) 12.0)
+                             (if show-gutter? 28.0 0.0))))
               (let-values (((ax ay) (node-absolute-xy node)))
-                (let* ((local-y (- my ay 8.0))
+                (let* ((local-y (- my ay pad-t))
                        (lines (text-buffer-lines text-buf))
                        (line (max 0 (min (exact (floor (/ local-y lh)))
                                          (- (length lines) 1))))
                        (line-text (list-ref lines line))
-                       (local-x (- mx ax 12.0))
-                       (col (text-col-for-x line-text fs 400 local-x)))
+                       (local-x (- mx ax pad-l))
+                       (col (text-col-for-x line-text fs 400 local-x fam)))
                   (text-buffer-move!
                     text-buf
                     (+ (text-buffer-line-start text-buf line) col) #f)))
@@ -251,10 +268,10 @@
                  (eq? (node-kind (car (node-children node))) 'text))
             (begin
               (node-prop-set! (car (node-children node)) 'font-family
-                              (if multiline? 'mono 'sans))
+                              (if show-gutter? 'mono 'sans))
               ;; Reserve a line-number gutter without restructuring the
               ;; parent's props list: a left margin on the text child.
-              (if multiline?
+              (if show-gutter?
                   (node-prop-set! (car (node-children node)) 'margin
                                   (list 0.0 0.0 0.0 28.0)))))
         ;; Caret/selection are custom draw; repaint when cursor/selection or
@@ -268,11 +285,25 @@
             (node-mark-dirty! node DIRTY-PAINT)))
         node))
 
-    (define (ui-text-input text-buf . opt-placeholder)
-      (make-text-field text-buf (if (null? opt-placeholder) "" (car opt-placeholder)) #f 36))
+    (define (ui-text-input text-buf . opts)
+      (let ((ph (if (pair? opts) (car opts) ""))
+            (borderless? (if (and (pair? opts) (pair? (cdr opts))) (cadr opts) #f)))
+        (make-text-field text-buf ph #f 36 borderless? #f #f)))
 
-    (define (ui-text-area text-buf . opt-placeholder)
-      (make-text-field text-buf (if (null? opt-placeholder) "" (car opt-placeholder)) #t 180))
+    (define (ui-password-input text-buf . opts)
+      (let ((ph (if (pair? opts) (car opts) ""))
+            (borderless? (if (and (pair? opts) (pair? (cdr opts))) (cadr opts) #f)))
+        (make-text-field text-buf ph #f 36 borderless? #f #t)))
+
+    (define (ui-text-area text-buf . opts)
+      (let* ((ph (if (pair? opts) (car opts) ""))
+             (r1 (if (pair? opts) (cdr opts) '()))
+             (h  (if (pair? r1) (car r1) 180))
+             (r2 (if (pair? r1) (cdr r1) '()))
+             (show-gutter? (if (pair? r2) (car r2) #t))
+             (r3 (if (pair? r2) (cdr r2) '()))
+             (borderless? (if (pair? r3) (car r3) #f)))
+        (make-text-field text-buf ph #t h borderless? show-gutter?)))
 
     (define (ui-checkbox label checked-sig . opt-on-change)
       (let ((on-change (if (null? opt-on-change) #f (car opt-on-change))))
@@ -377,27 +408,27 @@
 
     (define (ui-select options selected-sig)
       (let ((open-sig (make-signal #f)))
-        `(box (direction column gap 4)
-           (box (direction row align center gap 4)
-             ,(ui-button (lambda () (signal-get selected-sig))
-                         (lambda (_) (signal-update! open-sig not))
-                         'secondary)
-             ,(ui-icon 3 14 (lambda () (theme-token 'text-muted))))
-           ,(ui-show open-sig
-              (lambda ()
-                `(box (direction column gap 2 padding 4 radius 6.0
-                       bg ,(lambda () (theme-token 'surface))
-                       border-width 1.0
-                       border-color ,(lambda () (theme-token 'border))
-                       shadow-color #x00000055 shadow-blur 10.0)
-                   ,@(map (lambda (opt)
-                            (ui-button opt
-                                       (lambda (_)
-                                         (signal-set! selected-sig opt)
-                                         (signal-set! open-sig #f))
-                                       (if (string=? opt (untrack (lambda () (signal-get selected-sig))))
-                                           'primary 'ghost)))
-                          options)))))))
+        (anchored-overlay open-sig
+          (lambda (_open toggle!)
+            `(box (direction row align center gap 4)
+               ,(ui-button (lambda () (signal-get selected-sig))
+                           (lambda (_) (toggle!))
+                           'secondary)
+               ,(ui-icon 3 14 (lambda () (theme-token 'text-muted)))))
+          (lambda (close!)
+            `(box (direction column gap 2 padding 4 radius 6.0
+                   bg ,(lambda () (theme-token 'surface))
+                   border-width 1.0
+                   border-color ,(lambda () (theme-token 'border))
+                   shadow-color #x00000055 shadow-blur 10.0)
+               ,@(map (lambda (opt)
+                        (ui-button opt
+                                   (lambda (_)
+                                     (signal-set! selected-sig opt)
+                                     (close!))
+                                   (if (string=? opt (untrack (lambda () (signal-get selected-sig))))
+                                       'primary 'ghost)))
+                      options))))))
 
     ;; tabs: list of (label . content-thunk).  Optional style:
     ;;   'underline (default) — ghost labels with an accent underline

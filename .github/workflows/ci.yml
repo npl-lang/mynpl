@@ -1,0 +1,40 @@
+name: CI
+
+on:
+  push:
+    branches: [master]
+  pull_request:
+
+jobs:
+  build-and-test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Install Linux UI & Vulkan dependencies
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends \
+            libx11-dev libfreetype-dev libfontconfig-dev pkg-config \
+            mesa-vulkan-drivers libvulkan-dev unzip fonts-noto-cjk \
+            libavcodec-dev libavformat-dev libavutil-dev libswscale-dev libswresample-dev libasound2-dev
+      - id: setup-npl
+        uses: npl-lang/setup-npl@v1
+
+      - name: Fetch wgpu-native
+        run: ./tools/fetch_wgpu_native.sh
+
+      - name: Build libnpl_ui
+        run: |
+          cmake -S . -B build -G Ninja -DNPL_PREFIX="${{ steps.setup-npl.outputs.toolchain-path }}"
+          cmake --build build
+
+      - name: Run tests
+        env:
+          NPL_NATIVE_LINK: shared
+        run: npl --locked test
+
+      - name: Build project
+        env:
+          NPL_NATIVE_LINK: shared
+        run: npl --locked build

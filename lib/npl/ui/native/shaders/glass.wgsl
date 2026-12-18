@@ -66,7 +66,7 @@ fn hash21(p: vec2<f32>) -> f32 {
   let half_size = g.rect.zw * 0.5;
   let local = in.screen_pos - g.rect.xy - half_size;
   let sd = sd_box_style(local, half_size, g.radii, g.corner.x != 0u);
-  let aa = max(fwidth(sd) * 0.5, 0.5 / max(u.scale, 1.0));
+  let aa = clamp(fwidth(sd) * 0.5, 0.5 / max(u.scale, 1.0), 1.0 / max(u.scale, 1.0));
   let cov = 1.0 - smoothstep(-aa, aa, sd);
   if (cov <= 0.001) { discard; }
 

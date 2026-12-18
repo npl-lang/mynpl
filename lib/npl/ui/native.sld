@@ -5,7 +5,7 @@
 (define-library (npl ui native)
   (export ui-native-available?
           ui-window-create ui-headless-create ui-headless-set-scale ui-window-destroy
-          ui-window-info ui-window-poll ui-window-wake ui-window-set-ime-rect
+          ui-window-info ui-window-visible? ui-window-poll ui-window-wake ui-window-set-ime-rect
           ui-window-set-appearance ui-window-set-cursor ui-window-title
           ui-window-bind-scene
           ui-window-unbind-scene
@@ -15,15 +15,20 @@
           ui-text-begin-frame ui-text-end-frame
           ui-path-tessellate ui-icon-emit
           ui-shader-compile ui-shader-reload! ui-shader-destroy!
-          ui-scale-factor
+          ui-scale-factor ui-scale-factor-set!
           ui-image-create ui-image-destroy
+          ui-media-available?
+          ui-video-encoder-open ui-video-encoder-write-frame ui-video-encoder-close
+          ui-audio-open ui-audio-play ui-audio-pause ui-audio-seek
+          ui-audio-set-volume ui-audio-set-eq ui-audio-close ui-audio-status
+          ui-media-decode-image
           ui-scene-node-create ui-scene-node-set-layout
           ui-scene-node-set-meta ui-scene-node-set-transform ui-scene-node-set-style
           ui-scene-node-set-text ui-scene-node-set-custom-draw
           ui-scene-paint ui-scene-node-add-child
           ui-scene-node-remove-child ui-scene-node-set-children
           ui-scene-node-destroy ui-scene-layout ui-scene-hit-test
-          ui-scene-animate-spring ui-scene-animate-spring-vel
+          ui-scene-animate-spring ui-scene-animate-spring-vel ui-scene-animate-tween
           ui-scene-oscillate ui-scene-oscillate-stop
           ui-scene-set-corner-style
           ui-scene-tick ui-scene-active-anims
@@ -41,16 +46,17 @@
           MOD-SHIFT MOD-CTRL MOD-ALT MOD-SUPER
           KEY-BACKSPACE KEY-TAB KEY-ENTER KEY-ESCAPE KEY-SPACE KEY-DELETE
           KEY-LEFT KEY-RIGHT KEY-UP KEY-DOWN KEY-HOME KEY-END
-          KEY-PAGE-UP KEY-PAGE-DOWN)
+          KEY-PAGE-UP KEY-PAGE-DOWN KEY-ALT KEY-F12)
   (import (scheme base)
           (scheme inexact)
           (npl ffi)
           (npl native))
   (begin
-    ;; Logical-to-physical text scale for the current frame.  The frame loop
-    ;; parameterizes this from the window's backing scale so layout and glyph
-    ;; shaping stay in logical pixels while rasterization uses physical pixels.
-    (define ui-scale-factor (make-parameter 1.0))
+    ;; Logical-to-physical text scale for the current frame.  Stored directly
+    ;; to avoid per-frame parameterize / BOX_CONTINUATION_SEGMENT allocations.
+    (define *ui-scale-factor* 1.0)
+    (define (ui-scale-factor) *ui-scale-factor*)
+    (define (ui-scale-factor-set! s) (set! *ui-scale-factor* s))
 
     (define EVT-NONE 0)
     (define EVT-CLOSE 1)
@@ -88,25 +94,27 @@
     (define KEY-END 261)
     (define KEY-PAGE-UP 262)
     (define KEY-PAGE-DOWN 263)
+    (define KEY-ALT 264)
+    (define KEY-F12 290)
 
-    (define (bv-set-u32-le! bv off val)
+    (define (scheme-bv-set-u32-le! bv off val)
       (let ((v (exact (floor (if (< val 0) (+ val 4294967296) val)))))
         (bytevector-u8-set! bv off (modulo v 256))
         (bytevector-u8-set! bv (+ off 1) (modulo (quotient v 256) 256))
         (bytevector-u8-set! bv (+ off 2) (modulo (quotient v 65536) 256))
         (bytevector-u8-set! bv (+ off 3) (modulo (quotient v 16777216) 256))))
 
-    (define (bv-ref-u32-le bv off)
+    (define (scheme-bv-ref-u32-le bv off)
       (+ (bytevector-u8-ref bv off)
          (* 256 (bytevector-u8-ref bv (+ off 1)))
          (* 65536 (bytevector-u8-ref bv (+ off 2)))
          (* 16777216 (bytevector-u8-ref bv (+ off 3)))))
 
-    (define (bv-set-i32-le! bv off val)
-      (bv-set-u32-le! bv off (if (< val 0) (+ val 4294967296) val)))
+    (define (scheme-bv-set-i32-le! bv off val)
+      (scheme-bv-set-u32-le! bv off (if (< val 0) (+ val 4294967296) val)))
 
-    (define (bv-ref-i32-le bv off)
-      (let ((u (bv-ref-u32-le bv off)))
+    (define (scheme-bv-ref-i32-le bv off)
+      (let ((u (scheme-bv-ref-u32-le bv off)))
         (if (>= u 2147483648) (- u 4294967296) u)))
 
     ;; Pure R7RS fallback for environments without libnpl_ui; the native
@@ -152,11 +160,13 @@
 
   (begin
        (define loaded? #f)
+       (define last-native-error #f)
        (define win-create-raw #f)
        (define headless-create-raw #f)
        (define headless-set-scale-raw #f)
        (define win-destroy-raw #f)
        (define win-info-raw #f)
+       (define win-visible-raw #f)
        (define win-poll-raw #f)
        (define win-wake-raw #f)
        (define win-ime-raw #f)
@@ -188,6 +198,7 @@
        (define scene-hit-test-raw #f)
        (define scene-spring-raw #f)
        (define scene-spring-vel-raw #f)
+       (define scene-tween-raw #f)
        (define scene-osc-raw #f)
        (define scene-osc-stop-raw #f)
        (define scene-corner-style-raw #f)
@@ -207,22 +218,46 @@
        (define shader-destroy-raw #f)
        (define f32-bits-raw #f)
        (define bits-f32-raw #f)
+       (define media-avail-raw #f)
+       (define vid-open-raw #f)
+       (define vid-write-raw #f)
+       (define vid-close-raw #f)
+       (define aud-open-raw #f)
+       (define aud-play-raw #f)
+       (define aud-pause-raw #f)
+       (define aud-seek-raw #f)
+       (define aud-vol-raw #f)
+       (define aud-eq-raw #f)
+       (define aud-close-raw #f)
+       (define aud-status-raw #f)
+       (define img-decode-raw #f)
+       (define bv-ref-u32-raw #f)
+       (define bv-set-u32-raw #f)
+       (define bv-ref-i32-raw #f)
+       (define bv-set-i32-raw #f)
+       (define bv-ref-f32-raw #f)
+       (define bv-set-f32-raw #f)
 
        (define (ui-native-available?)
          (if loaded?
              #t
              (let ((path (native-library-path "npl_ui")))
                (if (not path)
-                   #f
+                   (begin
+                     (set! last-native-error "libnpl_ui not found in library search path")
+                     #f)
                    (let ((loaded (ffi-load-library path)))
                      (if (string? loaded)
-                         #f
+                         (begin
+                           (set! last-native-error loaded)
+                           #f)
                          (begin
                            (set! win-create-raw (ffi-procedure "npl_ui_window_create" 3))
                            (set! headless-create-raw (ffi-procedure "npl_ui_headless_create" 2))
                            (set! headless-set-scale-raw (ffi-procedure "npl_ui_headless_set_scale" 2))
                            (set! win-destroy-raw (ffi-procedure "npl_ui_window_destroy" 1))
                            (set! win-info-raw (ffi-procedure "npl_ui_window_info" 2))
+                           (set! win-visible-raw (ffi-procedure "npl_ui_window_is_visible" 1))
                            (set! win-poll-raw (ffi-procedure "npl_ui_window_poll" 4))
                            (set! win-wake-raw (ffi-procedure "npl_ui_window_wake" 1))
                            (set! win-ime-raw (ffi-procedure "npl_ui_window_set_ime_rect" 5))
@@ -254,6 +289,7 @@
                            (set! scene-hit-test-raw (ffi-procedure "npl_ui_scene_hit_test_ffi" 3))
                            (set! scene-spring-raw (ffi-procedure "npl_ui_scene_animate_spring_ffi" 5))
                            (set! scene-spring-vel-raw (ffi-procedure "npl_ui_scene_animate_spring_vel_ffi" 7))
+                           (set! scene-tween-raw (ffi-procedure "npl_ui_scene_animate_tween_ffi" 8))
                            (set! scene-osc-raw (ffi-procedure "npl_ui_scene_oscillate_ffi" 6))
                            (set! scene-osc-stop-raw (ffi-procedure "npl_ui_scene_oscillate_stop_ffi" 2))
                            (set! scene-corner-style-raw (ffi-procedure "npl_ui_scene_set_corner_style_ffi" 1))
@@ -273,6 +309,25 @@
                            (set! shader-destroy-raw (ffi-procedure "npl_ui_shader_destroy" 1))
                            (set! f32-bits-raw (ffi-procedure "npl_ui_f32_bits" 1))
                            (set! bits-f32-raw (ffi-procedure "npl_ui_bits_f32" 1))
+                           (set! media-avail-raw (ffi-procedure "npl_ui_media_available_ffi" 1))
+                           (set! vid-open-raw (ffi-procedure "npl_ui_video_encoder_open_ffi" 5))
+                           (set! vid-write-raw (ffi-procedure "npl_ui_video_encoder_write_frame_ffi" 3))
+                           (set! vid-close-raw (ffi-procedure "npl_ui_video_encoder_close_ffi" 1))
+                           (set! aud-open-raw (ffi-procedure "npl_ui_audio_open_ffi" 1))
+                           (set! aud-play-raw (ffi-procedure "npl_ui_audio_play_ffi" 1))
+                           (set! aud-pause-raw (ffi-procedure "npl_ui_audio_pause_ffi" 1))
+                           (set! aud-seek-raw (ffi-procedure "npl_ui_audio_seek_ffi" 2))
+                           (set! aud-vol-raw (ffi-procedure "npl_ui_audio_set_volume_ffi" 2))
+                           (set! aud-eq-raw (ffi-procedure "npl_ui_audio_set_eq_ffi" 6))
+                           (set! aud-close-raw (ffi-procedure "npl_ui_audio_close_ffi" 1))
+                           (set! aud-status-raw (ffi-procedure "npl_ui_audio_status_ffi" 2))
+                           (set! img-decode-raw (ffi-procedure "npl_ui_media_decode_image_ffi" 3))
+                           (set! bv-ref-u32-raw (ffi-procedure "npl_ui_bv_ref_u32_le_ffi" 2))
+                           (set! bv-set-u32-raw (ffi-procedure "npl_ui_bv_set_u32_le_ffi" 3))
+                           (set! bv-ref-i32-raw (ffi-procedure "npl_ui_bv_ref_i32_le_ffi" 2))
+                           (set! bv-set-i32-raw (ffi-procedure "npl_ui_bv_set_i32_le_ffi" 3))
+                           (set! bv-ref-f32-raw (ffi-procedure "npl_ui_bv_ref_f32_le_ffi" 2))
+                           (set! bv-set-f32-raw (ffi-procedure "npl_ui_bv_set_f32_le_ffi" 3))
                            (set! loaded? (and win-create-raw headless-create-raw
                                               frame-submit-raw layout-raw
                                               win-appearance-raw win-cursor-raw win-title-raw
@@ -285,7 +340,7 @@
                                               scene-paint-raw
                                               scene-layout-raw scene-simulate-resize-raw
                                               scene-hit-test-raw scene-tick-raw
-                                              scene-spring-vel-raw
+                                              scene-spring-vel-raw scene-tween-raw
                                               scene-corner-style-raw
                                               text-measure-raw text-shape-raw
                                               path-tess-raw icon-emit-raw
@@ -296,7 +351,9 @@
   (begin
     (define (require-ui-native!)
       (if (not (ui-native-available?))
-          (error "npl-ui native library (libnpl_ui) not built or not found")))
+          (error (if (string? last-native-error)
+                     (string-append "npl-ui native library load failed: " last-native-error)
+                     "npl-ui native library (libnpl_ui) not built or not found"))))
 
     ;; The C branch avoids the log/expt IEEE-754 derivation used for the pure
     ;; fallback.  Keep the wrappers here so they see the cond-expand bindings.
@@ -310,11 +367,40 @@
           (bits-f32-raw u)
           (scheme-bits->f32 u)))
 
+    (define (bv-ref-u32-le bv off)
+      (if (and loaded? bv-ref-u32-raw)
+          (bv-ref-u32-raw bv off)
+          (scheme-bv-ref-u32-le bv off)))
+
+    (define (bv-set-u32-le! bv off val)
+      (if (and loaded? bv-set-u32-raw)
+          (bv-set-u32-raw bv off val)
+          (scheme-bv-set-u32-le! bv off val)))
+
+    (define (bv-ref-i32-le bv off)
+      (if (and loaded? bv-ref-i32-raw)
+          (bv-ref-i32-raw bv off)
+          (scheme-bv-ref-i32-le bv off)))
+
+    (define (bv-set-i32-le! bv off val)
+      (if (and loaded? bv-set-i32-raw)
+          (bv-set-i32-raw bv off val)
+          (scheme-bv-set-i32-le! bv off val)))
+
     (define (bv-set-f32-le! bv off x)
-      (bv-set-u32-le! bv off (f32->bits x)))
+      (if (and loaded? bv-set-f32-raw)
+          (bv-set-f32-raw bv off x)
+          (bv-set-u32-le! bv off (f32->bits x))))
 
     (define (bv-ref-f32-le bv off)
-      (bits->f32 (bv-ref-u32-le bv off)))
+      (if (and loaded? bv-ref-f32-raw)
+          (bv-ref-f32-raw bv off)
+          (bits->f32 (bv-ref-u32-le bv off))))
+
+    (define (ui-window-visible? handle)
+      (if (and (ui-native-available?) win-visible-raw)
+          (= (win-visible-raw handle) 1)
+          #t))
 
     (define (ui-window-create title width height)
       (require-ui-native!)
@@ -469,6 +555,9 @@
     (define (ui-scene-animate-spring-vel id ch pos vel target k d)
       (require-ui-native!)
       (scene-spring-vel-raw id ch pos vel target k d))
+    (define (ui-scene-animate-tween id ch target dur x1 y1 x2 y2)
+      (require-ui-native!)
+      (scene-tween-raw id ch target dur x1 y1 x2 y2))
     (define (ui-scene-oscillate id ch base amp freq phase)
       (require-ui-native!)
       (scene-osc-raw id ch base amp freq phase))
@@ -540,4 +629,62 @@
              (family (if (and (pair? opt-wrap-mode) (pair? (cdr opt-wrap-mode)))
                          (cadr opt-wrap-mode) 0)))
         (text-shape-raw utf8 font-size weight max-width
-                        (ui-scale-factor) wrap family out-glyphs-bv)))))
+                        (ui-scale-factor) wrap family out-glyphs-bv)))
+    ;; ---- FFmpeg Media Engine wrappers ----
+    (define (ui-media-available?)
+      (and (ui-native-available?) media-avail-raw (= (media-avail-raw 0) 1)))
+
+    (define (ui-video-encoder-open path width height fps . opt-bitrate)
+      (require-ui-native!)
+      (let ((br (if (pair? opt-bitrate) (car opt-bitrate) 2500000)))
+        (vid-open-raw path width height fps br)))
+
+    (define (ui-video-encoder-write-frame handle rgba-bv . opt-stride)
+      (require-ui-native!)
+      (let ((stride (if (pair? opt-stride) (car opt-stride) 0)))
+        (vid-write-raw handle rgba-bv stride)))
+
+    (define (ui-video-encoder-close handle)
+      (require-ui-native!)
+      (vid-close-raw handle))
+
+    (define (ui-audio-open url)
+      (require-ui-native!)
+      (aud-open-raw url))
+
+    (define (ui-audio-play handle)
+      (require-ui-native!)
+      (aud-play-raw handle))
+
+    (define (ui-audio-pause handle)
+      (require-ui-native!)
+      (aud-pause-raw handle))
+
+    (define (ui-audio-seek handle seconds)
+      (require-ui-native!)
+      (aud-seek-raw handle (inexact seconds)))
+
+    (define (ui-audio-set-volume handle vol)
+      (require-ui-native!)
+      (aud-vol-raw handle (inexact vol)))
+
+    (define (ui-audio-set-eq handle b0 b1 b2 b3 b4)
+      (require-ui-native!)
+      (if aud-eq-raw
+          (aud-eq-raw handle (inexact b0) (inexact b1) (inexact b2) (inexact b3) (inexact b4))
+          -1))
+
+    (define (ui-audio-close handle)
+      (require-ui-native!)
+      (aud-close-raw handle))
+
+    (define (ui-audio-status handle out-bv)
+      (require-ui-native!)
+      (aud-status-raw handle out-bv))
+
+    (define (ui-media-decode-image data-bv . opt-dims)
+      (require-ui-native!)
+      (let ((w (if (pair? opt-dims) (car opt-dims) 0))
+            (h (if (and (pair? opt-dims) (pair? (cdr opt-dims))) (cadr opt-dims) 0)))
+        (img-decode-raw data-bv w h)))
+))

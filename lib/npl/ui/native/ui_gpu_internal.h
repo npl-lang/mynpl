@@ -71,10 +71,19 @@ typedef struct {
 typedef struct {
     WGPUTexture tex;
     WGPUTextureView view;
+    WGPUBindGroup bg;
+    WGPUBuffer bg_glyph_buf;
+    size_t bg_glyph_cap;
+    uint32_t gen;
     uint32_t w, h;
+    int16_t atlas_cell; /* 0 = standalone, 1..144 = packed in shared image atlas */
 } NplUiImageGpu;
 
-#define NPL_UI_MAX_IMAGE_RESOURCES 256
+#define NPL_UI_MAX_IMAGE_RESOURCES 512
+#define NPL_UI_IMG_ATLAS_SIZE 2048
+#define NPL_UI_IMG_ATLAS_CELL 168
+#define NPL_UI_IMG_ATLAS_GRID 12
+#define NPL_UI_IMG_ATLAS_CAP  (NPL_UI_IMG_ATLAS_GRID * NPL_UI_IMG_ATLAS_GRID)
 
 struct NplUiGpuContext {
     WGPUInstance instance;
@@ -117,10 +126,18 @@ struct NplUiGpuContext {
     WGPUBuffer uniform_buf;
     WGPUBuffer quad_buf;
     size_t quad_buf_cap;
+    WGPUBindGroup quad_bg;
+    WGPUBuffer quad_bg_buf;
+    size_t quad_bg_cap;
     WGPUBuffer glyph_buf;
     size_t glyph_buf_cap;
+    WGPUBindGroup glyph_bg;
+    WGPUBuffer glyph_bg_buf;
+    size_t glyph_bg_cap;
+    WGPUTextureView glyph_bg_atlas_view;
     WGPUBuffer path_buf;
     size_t path_buf_cap;
+    WGPUBindGroup path_bg;
     WGPUBuffer glass_buf;
     size_t glass_buf_cap;
     WGPUBuffer material_buf;
@@ -136,8 +153,17 @@ struct NplUiGpuContext {
     uint32_t atlas_h;
 
     /* Persistent per-context GPU resources for CMD_IMAGE (ids are registry
-     * keys; id 0 is unused). */
+     * keys; id 0 is the shared 2048x2048 thumbnail/cover atlas). */
     NplUiImageGpu images[NPL_UI_MAX_IMAGE_RESOURCES];
+    WGPUTexture img_atlas_tex;
+    WGPUTextureView img_atlas_view;
+    WGPUBindGroup img_atlas_bg;
+    WGPUBuffer img_atlas_bg_buf;
+    size_t img_atlas_bg_cap;
+    uint32_t img_atlas_owner[NPL_UI_IMG_ATLAS_CAP];
+    uint32_t img_atlas_next;
+    uint32_t reap_tick;
+    uint32_t poll_tick;
 
     /* CPU scratch arrays reused across frames (zero per-frame malloc) */
     NplUiQuadInstance *quads;
@@ -175,6 +201,7 @@ struct NplUiGpuContext {
     WgpuBatch *batches;
     size_t batches_len;
     size_t batches_cap;
+    size_t glass_batch_split;
 };
 
 static inline WGPUStringView wgpu_str(const char *s)
@@ -189,6 +216,8 @@ int npl_ui_gpu_create_pipelines(NplUiGpuContext *ctx);
 WGPUShaderModule npl_ui_gpu_create_module(WGPUDevice device, const char *code,
                                           const char *label);
 int npl_ui_gpu_ensure_atlas(NplUiGpuContext *ctx, uint32_t w, uint32_t h);
+int npl_ui_gpu_pack_atlas_image(NplUiGpuContext *ctx, uint32_t id,
+                                float *u0, float *v0, float *u1, float *v1);
 int npl_ui_gpu_parse_draw_cmds(NplUiGpuContext *ctx, const uint8_t *bytes,
                                size_t len, float clear_rgba[4]);
 int npl_ui_gpu_glass_ensure(NplUiGpuContext *ctx, uint32_t w, uint32_t h);

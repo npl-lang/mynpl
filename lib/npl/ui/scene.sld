@@ -9,13 +9,14 @@
   (export DIRTY-CLEAN DIRTY-LAYOUT DIRTY-PAINT DIRTY-TRANSFORM
           make-scene-node scene-node?
           node-kind node-id node-parent node-children
+          node-alive? node-destroy-if-alive!
           node-dirty node-mark-dirty!
-          node-prop-ref node-prop-set!
+          node-props node-prop-ref node-prop-set!
           node-append-child! node-remove-child! node-replace-children!
           node-rect-x node-rect-y node-rect-w node-rect-h
           node-scroll-x node-scroll-y node-scroll-set!
-          node-focused? node-hovered? node-active?
-          node-focused-set! node-hovered-set! node-active-set!
+          node-focused? node-focus-visible? node-hovered? node-active?
+          node-focused-set! node-focus-visible-set! node-hovered-set! node-active-set!
           make-scene-root scene-root? scene-root-node
           scene-root-focused scene-root-focus!
           scene-root-hovered
@@ -25,7 +26,7 @@
           scene-dispatch-key! scene-dispatch-char! scene-dispatch-ime!
           scene-focus-next! scene-node-count
           scene-dirty? scene-dirty-set! scene-sync-transforms!
-          node-animate-spring! node-animate-spring-vel!
+          node-animate-spring! node-animate-spring-vel! node-animate-tween!
           node-oscillate! node-oscillate-stop!
           scene-corner-style!
           window-size-signal
@@ -52,23 +53,43 @@
     (define DIRTY-TRANSFORM 4)
 
     (define next-node-id 1)
+    (define free-node-ids '())
     (define (alloc-node-id)
-      (let ((id next-node-id))
-        (set! next-node-id (+ id 1))
-        id))
+      (if (pair? free-node-ids)
+          (let ((id (car free-node-ids)))
+            (set! free-node-ids (cdr free-node-ids))
+            id)
+          (let ((id next-node-id))
+            (set! next-node-id (+ id 1))
+            id)))
 
-    ;; Dirty flags are the three low bits (CLEAN/LAYOUT/PAINT/TRANSFORM), so
-    ;; the masks stay in 0..7.  Keep this O(1) and allocation-free; the old
-    ;; recursive per-bit loops ran on every node mutation.
+    ;; Dirty flags are the three low bits (0..7). Precomputed 64-entry LUTs
+    ;; eliminate all quotient/odd? calls and numeric-tower dispatch in hot loops.
+    (define BIT-AND-LUT
+      '#(0 0 0 0 0 0 0 0
+         0 1 0 1 0 1 0 1
+         0 0 2 2 0 0 2 2
+         0 1 2 3 0 1 2 3
+         0 0 0 0 4 4 4 4
+         0 1 0 1 4 5 4 5
+         0 0 2 2 4 4 6 6
+         0 1 2 3 4 5 6 7))
+
+    (define BIT-OR-LUT
+      '#(0 1 2 3 4 5 6 7
+         1 1 3 3 5 5 7 7
+         2 3 2 3 6 7 6 7
+         3 3 3 3 7 7 7 7
+         4 5 6 7 4 5 6 7
+         5 5 7 7 5 5 7 7
+         6 7 6 7 6 7 6 7
+         7 7 7 7 7 7 7 7))
+
     (define (bit-and a b)
-      (+ (if (and (odd? a) (odd? b)) 1 0)
-         (if (and (odd? (quotient a 2)) (odd? (quotient b 2))) 2 0)
-         (if (and (odd? (quotient a 4)) (odd? (quotient b 4))) 4 0)))
+      (vector-ref BIT-AND-LUT (+ (* a 8) b)))
 
     (define (bit-or a b)
-      (+ (if (or (odd? a) (odd? b)) 1 0)
-         (if (or (odd? (quotient a 2)) (odd? (quotient b 2))) 2 0)
-         (if (or (odd? (quotient a 4)) (odd? (quotient b 4))) 4 0)))
+      (vector-ref BIT-OR-LUT (+ (* a 8) b)))
 
     ;; A frame-level dirty flag lets the driver skip layout/paint/submit
     ;; entirely when nothing changed.  Node mutations set it; the frame loop
@@ -87,7 +108,7 @@
       (%make-scene-node id kind parent children props dirty
                         rx ry rw rh scroll-x scroll-y
                         tx ty sx sy rot opacity
-                        hovered? active? focused? layout-boundary?)
+                        hovered? active? focused? focus-visible? layout-boundary?)
       scene-node?
       (id node-id)
       (kind node-kind)
@@ -110,6 +131,7 @@
       (hovered? node-hovered? node-hovered-set!)
       (active? node-active? node-active-set!)
       (focused? node-focused? node-focused-set!)
+      (focus-visible? node-focus-visible? node-focus-visible-set!)
       (layout-boundary? node-layout-boundary? node-layout-boundary-set!))
 
     (define (kind-code kind)
@@ -122,8 +144,9 @@
 
     (define node-table (make-hash-table eq?))
     (define layout-spec-buf (make-bytevector 100 0))
-    (define scene-style-buf (make-bytevector 76 0))
+    (define scene-style-buf (make-bytevector 96 0))
     (define scene-paint-buf (make-bytevector (* 1024 1024) 0))
+    (define scene-layout-dirty #t)
     (define scene-paint-dirty #t)
     (define scene-custom-dl (make-draw-list 65536))
 
@@ -146,9 +169,10 @@
                                      (bit-or DIRTY-LAYOUT DIRTY-PAINT)
                                      0.0 0.0 0.0 0.0 0.0 0.0
                                      0.0 0.0 1.0 1.0 0.0 1.0
-                                     #f #f #f #f)))
+                                     #f #f #f #f #f)))
         (hash-table-set! node-table id node)
         (set! scene-dirty #t)
+        (set! scene-layout-dirty #t)
         (set! scene-paint-dirty #t)
         (if (ui-native-available?)
             (ui-scene-node-create id (kind-code kind)))
@@ -163,6 +187,16 @@
       (if (ui-native-available?)
           (ui-scene-animate-spring-vel (node-id node) channel pos vel target
                                        stiffness damping)))
+
+    (define (node-animate-tween! node channel target duration x1 y1 x2 y2)
+      (if (ui-native-available?)
+          (begin
+            (ui-scene-animate-tween (node-id node) channel (inexact target)
+                                    (inexact duration)
+                                    (inexact x1) (inexact y1)
+                                    (inexact x2) (inexact y2))
+            (set! scene-dirty #t)
+            (set! scene-paint-dirty #t))))
 
     ;; Continuous sine motion owned by C, so it keeps running while the native
     ;; resize loop blocks Scheme (positive base/amp/freq in logical units).
@@ -206,6 +240,8 @@
 
     (define (node-mark-dirty! node flag)
       (set! scene-dirty #t)
+      (if (> (bit-and flag DIRTY-LAYOUT) 0)
+          (set! scene-layout-dirty #t))
       (if (> (bit-and flag DIRTY-PAINT) 0)
           (set! scene-paint-dirty #t))
       (node-dirty-set! node (bit-or (node-dirty node) flag))
@@ -221,13 +257,14 @@
     (define (layout-affecting-prop? key)
       (and (memq key '(width height min-width min-height max-width max-height
                        direction justify align align-self flex flex-grow
-                       flex-shrink flex-basis gap padding margin grid-cols
+                       flex-shrink flex-basis gap padding margin grid-cols col-span flex-wrap
                        position x y hidden text font-size weight))
            #t))
 
     (define (prop-dirty-flag key)
       (cond
-        ((eq? key 'text) (bit-or DIRTY-LAYOUT DIRTY-PAINT))
+        ((memq key '(text font-size weight font-family wrap))
+         (bit-or DIRTY-LAYOUT DIRTY-PAINT))
         ((layout-affecting-prop? key) DIRTY-LAYOUT)
         (else DIRTY-PAINT)))
 
@@ -263,7 +300,20 @@
       (if (ui-native-available?)
           (let ((b scene-style-buf)
                 (fs (node-prop-ref node 'font-size 14.0)))
-            (bv-set-f32-le! b 0 (inexact (node-prop-ref node 'radius 0.0)))
+            (let ((rad (node-prop-ref node 'radius 0.0)))
+              (if (and (list? rad) (= (length rad) 4))
+                  (begin
+                    (bv-set-f32-le! b 0 (inexact (list-ref rad 0)))
+                    (bv-set-f32-le! b 76 (inexact (list-ref rad 1)))
+                    (bv-set-f32-le! b 80 (inexact (list-ref rad 2)))
+                    (bv-set-f32-le! b 84 (inexact (list-ref rad 3))))
+                  (let ((rv (inexact (if (number? rad) rad 0.0))))
+                    (bv-set-f32-le! b 0 rv)
+                    (bv-set-f32-le! b 76 rv)
+                    (bv-set-f32-le! b 80 rv)
+                    (bv-set-f32-le! b 84 rv))))
+            (bv-set-f32-le! b 88 (inexact (node-prop-ref node 'shadow-ox 0.0)))
+            (bv-set-f32-le! b 92 (inexact (node-prop-ref node 'shadow-oy 2.0)))
             (bv-set-f32-le! b 4 (inexact (node-prop-ref node 'border-width 0.0)))
             (bv-set-f32-le! b 8 (inexact (node-prop-ref node 'shadow-blur 0.0)))
             (bv-set-u32-le! b 12 (node-prop-ref node 'bg 0))
@@ -314,14 +364,41 @@
             (sync-meta! child)))
       (node-mark-dirty! parent DIRTY-LAYOUT))
 
-    (define (remove-child-now! parent child)
-      (node-parent-set! child #f)
-      (node-children-set! parent (delete child (node-children parent) eq?))
-      (if (ui-native-available?)
+    (define (node-alive? node)
+      (and (scene-node? node)
+           (eq? (hash-table-ref/default node-table (node-id node) #f) node)))
+
+    (define (release-subtree-scheme! node)
+      (for-each release-subtree-scheme! (node-children node))
+      (node-children-set! node '())
+      (node-parent-set! node #f)
+      (let ((id (node-id node)))
+        (if (eq? (hash-table-ref/default node-table id #f) node)
+            (begin
+              (hash-table-delete! node-table id)
+              (hash-table-delete! flip-rect-table id)
+              (set! free-node-ids (cons id free-node-ids))))))
+
+    (define (release-subtree! node)
+      (if (node-alive? node)
           (begin
-            (ui-scene-node-remove-child (node-id parent) (node-id child))
-            (ui-scene-node-destroy (node-id child))))
-      (node-mark-dirty! parent DIRTY-LAYOUT))
+            (if (ui-native-available?)
+                (ui-scene-node-destroy (node-id node)))
+            (release-subtree-scheme! node))))
+
+    (define (node-destroy-if-alive! node)
+      (release-subtree! node))
+
+    (define (remove-child-now! parent child)
+      (if (and (node-alive? parent) (node-alive? child)
+               (eq? (node-parent child) parent))
+          (begin
+            (node-parent-set! child #f)
+            (node-children-set! parent (delete child (node-children parent) eq?))
+            (if (ui-native-available?)
+                (ui-scene-node-remove-child (node-id parent) (node-id child)))
+            (release-subtree! child)
+            (node-mark-dirty! parent DIRTY-LAYOUT))))
 
     (define (node-remove-child! parent child)
       (let ((exit (node-prop-ref child 'exit #f)))
@@ -346,16 +423,13 @@
         (for-each (lambda (c) (node-parent-set! c parent)) new-children)
         (node-children-set! parent new-children)
         (if (ui-native-available?)
-            (begin
-              (ui-scene-node-set-children (node-id parent)
-                                          (children->bv new-children))
-              (for-each
-                (lambda (c)
-                  (if (not (memq c new-children))
-                      (begin
-                        (hash-table-delete! node-table (node-id c))
-                        (ui-scene-node-destroy (node-id c)))))
-                old)))
+            (ui-scene-node-set-children (node-id parent)
+                                        (children->bv new-children)))
+        (for-each
+          (lambda (c)
+            (if (not (memq c new-children))
+                (release-subtree! c)))
+          old)
         (node-mark-dirty! parent DIRTY-LAYOUT)))
 
     ;; Custom draws bake absolute coordinates when they are rebuilt.  A scroll
@@ -401,13 +475,15 @@
                         (make-bytevector (* 256 32) 0)
                         0.0 0.0))
 
-    (define (scene-root-focus! sr node)
-      (let ((prev (scene-root-focused sr)))
+    (define (scene-root-focus! sr node . opt-visible)
+      (let ((prev (scene-root-focused sr))
+            (vis? (if (pair? opt-visible) (car opt-visible) #f)))
         (if (not (eq? prev node))
             (begin
               (if prev
                   (begin
                     (node-focused-set! prev #f)
+                    (node-focus-visible-set! prev #f)
                     (node-mark-dirty! prev DIRTY-PAINT)
                     (let ((cb (node-prop-ref prev 'on-blur #f)))
                       (if cb (cb prev)))))
@@ -415,9 +491,16 @@
               (if node
                   (begin
                     (node-focused-set! node #t)
+                    (node-focus-visible-set! node vis?)
                     (node-mark-dirty! node DIRTY-PAINT)
                     (let ((cb (node-prop-ref node 'on-focus #f)))
-                      (if cb (cb node)))))))))
+                      (if cb (cb node))))))
+            (if (and node (not (eq? (node-focus-visible? node) vis?)))
+                (begin
+                  (node-focus-visible-set! node vis?)
+                  (node-mark-dirty! node DIRTY-PAINT)
+                  (let ((cb (node-prop-ref node 'on-focus #f)))
+                    (if cb (cb node))))))))
 
     ;; Flatten tree into a parallel vector for the C99 layout solver.
     ;; Pre-order with a counter keeps this O(N) (the old append was O(N^2)).
@@ -454,6 +537,7 @@
         ((eq? j 'end) 2)
         ((eq? j 'space-between) 3)
         ((eq? j 'space-around) 4)
+        ((eq? j 'space-evenly) 5)
         (else 0)))
 
     (define (align->bits a)
@@ -470,11 +554,15 @@
              (aln (align->bits (node-prop-ref node 'align 'stretch)))
              (aself-sym (node-prop-ref node 'align-self #f))
              (aself (if aself-sym (+ 1 (align->bits aself-sym)) 0))
-             (grid-cols (node-prop-ref node 'grid-cols 0))
-             (is-grid (if (> grid-cols 0) 1024 0))
+             (grid-cols-raw (node-prop-ref node 'grid-cols 0))
+             (col-span (node-prop-ref node 'col-span 0))
+             (is-grid (if (> grid-cols-raw 0) 1024 0))
+             (grid-cols (if (> grid-cols-raw 0) grid-cols-raw col-span))
              (is-abs (if (eq? (node-prop-ref node 'position 'relative) 'absolute) 2048 0))
              (is-hid (if (node-prop-ref node 'hidden #f) 4096 0))
-             (flags (+ dir (* just 2) (* aln 16) (* aself 128) is-grid is-abs is-hid))
+             (fw (node-prop-ref node 'flex-wrap #f))
+             (is-wrap (if (and fw (not (eq? fw 'nowrap))) 8192 0))
+             (flags (+ dir (* just 2) (* aln 16) (* aself 128) is-grid is-abs is-hid is-wrap))
              (w (node-prop-ref node 'width -1.0))
              (h (node-prop-ref node 'height -1.0))
              (min-w (node-prop-ref node 'min-width -1.0))
@@ -564,16 +652,21 @@
                                (op (node-opacity node)))
                           (if (or (not (= dx 0.0)) (not (= dy 0.0))
                                   (not (= sx0 1.0)) (not (= sy0 1.0)))
-                              (begin
-                                (ui-scene-node-set-transform
-                                  (node-id node) (+ tx dx) (+ ty dy)
-                                  (* sx sx0) (* sy sy0) op)
+                              (let* ((tr (node-prop-ref node 'transition #f))
+                                     (stiff (let ((p (and (list? tr) (memq 'stiffness tr))))
+                                              (if (and p (pair? (cdr p))) (inexact (cadr p)) 380.0)))
+                                     (damp (let ((p (and (list? tr) (memq 'damping tr))))
+                                             (if (and p (pair? (cdr p))) (inexact (cadr p)) 28.0))))
+                                (if (ui-native-available?)
+                                    (ui-scene-node-set-transform
+                                      (node-id node) (+ tx dx) (+ ty dy)
+                                      (* sx sx0) (* sy sy0) op))
                                 (node-animate-spring-vel!
-                                  node 0 (+ tx dx) 0.0 tx 380.0 28.0)
+                                  node 0 (+ tx dx) 0.0 tx stiff damp)
                                 (node-animate-spring-vel!
-                                  node 1 (+ ty dy) 0.0 ty 380.0 28.0)
+                                  node 1 (+ ty dy) 0.0 ty stiff damp)
                                 (node-animate-spring-vel!
-                                  node 2 (* sx sx0) 0.0 sx 380.0 28.0)
+                                  node 2 (* sx sx0) 0.0 sx stiff damp)
                                 (set! scene-paint-dirty #t)))))
                     (hash-table-set! flip-rect-table (node-id node)
                                      (list nx ny nw nh))))
@@ -582,7 +675,8 @@
     (define (scene-layout! sr width height)
       (let* ((root (scene-root-node sr))
              (need-layout?
-              (or (> (bit-and (node-dirty root) DIRTY-LAYOUT) 0)
+              (or scene-layout-dirty
+                  (> (bit-and (node-dirty root) DIRTY-LAYOUT) 0)
                   (not (= width (sr-last-w sr)))
                   (not (= height (sr-last-h sr))))))
         (if need-layout?
@@ -632,20 +726,30 @@
                            (ro (* i 16))
                            (xo (* i 32)))
                       (if need-layout?
-                          (begin
-                            (node-rect-x-set! node (bv-ref-f32-le rbuf ro))
-                            (node-rect-y-set! node (bv-ref-f32-le rbuf (+ ro 4)))
-                            (node-rect-w-set! node (bv-ref-f32-le rbuf (+ ro 8)))
-                            (node-rect-h-set! node (bv-ref-f32-le rbuf (+ ro 12)))
-                            ;; Rect/size changes invalidate cached custom
-                            ;; draws (canvas, scrollbars, carets).  Set the
-                            ;; global paint flag too: node-dirty-set! alone
-                            ;; does not make native-paint! rebuild them.
-                            (set! scene-paint-dirty #t)
-                            (node-dirty-set! node
-                              (bit-or DIRTY-PAINT
-                                      (bit-and (node-dirty node)
-                                               DIRTY-TRANSFORM)))))
+                          (let ((nx (bv-ref-f32-le rbuf ro))
+                                (ny (bv-ref-f32-le rbuf (+ ro 4)))
+                                (nw (bv-ref-f32-le rbuf (+ ro 8)))
+                                (nh (bv-ref-f32-le rbuf (+ ro 12)))
+                                (ox (node-rect-x node))
+                                (oy (node-rect-y node))
+                                (ow (node-rect-w node))
+                                (oh (node-rect-h node)))
+                            (if (not (and (= nx ox) (= ny oy) (= nw ow) (= nh oh)))
+                                (begin
+                                  (node-rect-x-set! node nx)
+                                  (node-rect-y-set! node ny)
+                                  (node-rect-w-set! node nw)
+                                  (node-rect-h-set! node nh)
+                                  ;; Only invalidate paint/custom-draws for nodes
+                                  ;; whose computed geometry actually changed.
+                                  (set! scene-paint-dirty #t)
+                                  (node-dirty-set! node
+                                    (bit-or DIRTY-PAINT
+                                            (bit-and (node-dirty node)
+                                                     DIRTY-TRANSFORM))))
+                                (node-dirty-set! node
+                                  (bit-and (node-dirty node)
+                                           (bit-or DIRTY-PAINT DIRTY-TRANSFORM))))))
                       (if (ui-native-available?)
                           (begin
                             (node-translate-x-set! node (bv-ref-f32-le xfb xo))
@@ -658,6 +762,7 @@
               (if need-layout? (apply-layout-flip! flat n rbuf))
               (if need-layout?
                   (begin
+                    (set! scene-layout-dirty #f)
                     (sr-last-w-set! sr width)
                     (sr-last-h-set! sr height)))))))
 
@@ -770,9 +875,9 @@
                             (sync-style! node)
                             (let ((custom (node-prop-ref node 'on-paint #f)))
                               (if custom
-                                  (let-values (((ax ay) (node-absolute-xy node)))
+                                  (begin
                                     (draw-list-reset! scene-custom-dl)
-                                    (custom scene-custom-dl ax ay
+                                    (custom scene-custom-dl 0.0 0.0
                                             (node-rect-w node) (node-rect-h node))
                                     (ui-scene-node-set-custom-draw
                                       (node-id node)
@@ -867,26 +972,51 @@
                   (loop (node-parent cur))))
             #f)))
 
+    (define (live-focused sr)
+      (let ((f (scene-root-focused sr)))
+        (if (and f (node-alive? f))
+            f
+            (begin
+              (if f (scene-root-focus! sr #f))
+              #f))))
+
     (define (scene-dispatch-mouse! sr type button mx my mods)
-      (let* ((cap (scene-root-captured sr))
+      (let* ((raw-cap (scene-root-captured sr))
+             (cap (if (and raw-cap (node-alive? raw-cap))
+                      raw-cap
+                      (begin
+                        (if raw-cap (scene-root-capture! sr #f))
+                        #f)))
              (hit (if cap cap (scene-hit-test sr mx my))))
         (cond
           ((= type EVT-MOUSE-MOVE)
            (if (not cap)
-               (let ((prev (scene-root-hovered sr)))
+               (let* ((raw-prev (scene-root-hovered sr))
+                      (prev (if (and raw-prev (node-alive? raw-prev)) raw-prev #f)))
                  (if (not (eq? prev hit))
-                     (begin
-                       (if prev
-                           (begin
-                             (node-hovered-set! prev #f)
-                             (let ((cb (node-prop-ref prev 'on-hover-change #f)))
-                               (if cb (cb #f)))))
-                       (scene-root-hovered-set! sr hit)
-                       (if hit
-                           (begin
-                             (node-hovered-set! hit #t)
-                             (let ((cb (node-prop-ref hit 'on-hover-change #f)))
-                               (if cb (cb #t)))))))))
+                     (let ((ancestors
+                            (lambda (n)
+                              (let loop ((cur n) (acc '()))
+                                (if cur (loop (node-parent cur) (cons cur acc)) acc)))))
+                       (let ((old-chain (ancestors prev))
+                             (new-chain (ancestors hit)))
+                         (for-each
+                           (lambda (n)
+                             (if (not (memq n new-chain))
+                                 (begin
+                                   (node-hovered-set! n #f)
+                                   (let ((cb (node-prop-ref n 'on-hover-change #f)))
+                                     (if cb (cb #f))))))
+                           (reverse old-chain))
+                         (scene-root-hovered-set! sr hit)
+                         (for-each
+                           (lambda (n)
+                             (if (not (memq n old-chain))
+                                 (begin
+                                   (node-hovered-set! n #t)
+                                   (let ((cb (node-prop-ref n 'on-hover-change #f)))
+                                     (if cb (cb #t))))))
+                           new-chain))))))
            (if hit (bubble-event hit 'on-mouse-move (list mx my mods))))
           ((= type EVT-MOUSE-DOWN)
            (if hit
@@ -894,8 +1024,7 @@
                  ;; A leaf (e.g. the text inside an input) is not focusable
                  ;; itself; focus the nearest focusable ancestor.
                  (let ((focus (find-focusable hit)))
-                   (if (not (eq? focus (scene-root-focused sr)))
-                       (scene-root-focus! sr focus)))
+                   (scene-root-focus! sr focus #f))
                  (if (node-prop-ref hit 'capture-pointer #f)
                      (scene-root-capture! sr hit))
                  (node-active-set! hit #t)
@@ -915,18 +1044,18 @@
         (if hit (bubble-event hit 'on-wheel (list dx dy mods)))))
 
     (define (scene-dispatch-key! sr type keycode scancode mods)
-      (let ((foc (scene-root-focused sr)))
+      (let ((foc (live-focused sr)))
         (if foc
             (bubble-event foc
                           (if (= type EVT-KEY-DOWN) 'on-key-down 'on-key-up)
                           (list keycode scancode mods)))))
 
     (define (scene-dispatch-char! sr codepoint mods)
-      (let ((foc (scene-root-focused sr)))
+      (let ((foc (live-focused sr)))
         (if foc (bubble-event foc 'on-char (list codepoint mods)))))
 
     (define (scene-dispatch-ime! sr type text cursor)
-      (let ((foc (scene-root-focused sr)))
+      (let ((foc (live-focused sr)))
         (if foc (bubble-event foc 'on-ime (list type text cursor)))))
 
     (define (collect-focusables node)
@@ -948,7 +1077,7 @@
           (else (loop (node-parent cur))))))
 
     (define (scene-focus-next! sr reverse?)
-      (let* ((cur (scene-root-focused sr))
+      (let* ((cur (live-focused sr))
              (trap (if cur (find-focus-trap cur) #f))
              (scope (if trap trap (scene-root-node sr)))
              (focs (collect-focusables scope)))
@@ -956,8 +1085,8 @@
             (let ((ordered (if reverse? (reverse focs) focs)))
               (let loop ((lst ordered))
                 (cond
-                  ((null? lst) (scene-root-focus! sr (car ordered)))
+                  ((null? lst) (scene-root-focus! sr (car ordered) #t))
                   ((eq? (car lst) cur)
-                   (scene-root-focus! sr (if (null? (cdr lst)) (car ordered) (cadr lst))))
+                   (scene-root-focus! sr (if (null? (cdr lst)) (car ordered) (cadr lst)) #t))
                   (else (loop (cdr lst))))))))))
 )
