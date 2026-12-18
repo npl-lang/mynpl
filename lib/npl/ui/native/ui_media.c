@@ -627,13 +627,19 @@ static void winmm_write(WinMmAudioSink *sink, const int16_t *pcm,
 
 static void winmm_close(WinMmAudioSink *sink)
 {
-    int i;
+    int i, retries;
     if (!sink->started) return;
     if (sink->hwo) {
         waveOutReset(sink->hwo);
         for (i = 0; i < UI_WINMM_NUM_BUFFERS; i++) {
             if (sink->hdrs[i].dwFlags & WHDR_PREPARED) {
-                waveOutUnprepareHeader(sink->hwo, &sink->hdrs[i], sizeof(WAVEHDR));
+                for (retries = 0; retries < 20; retries++) {
+                    if (waveOutUnprepareHeader(sink->hwo, &sink->hdrs[i],
+                                               sizeof(WAVEHDR)) != WAVERR_STILLPLAYING) {
+                        break;
+                    }
+                    Sleep(5);
+                }
             }
             free(sink->bufs[i]);
             sink->bufs[i] = NULL;
@@ -685,14 +691,20 @@ static void *audio_player_thread(void *arg)
     snd_pcm_t *alsa_pcm = NULL;
 #endif
 
-    av_dict_set(&opts, "user_agent",
-                "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36", 0);
-    av_dict_set(&opts, "headers",
-                "Referer: https://music.163.com/\r\nX-Real-IP: 118.88.80.80\r\n", 0);
-    av_dict_set(&opts, "rw_timeout", "10000000", 0);
-    av_dict_set(&opts, "reconnect", "1", 0);
-    av_dict_set(&opts, "reconnect_streamed", "1", 0);
-    av_dict_set(&opts, "reconnect_delay_max", "5", 0);
+    if (strncmp(p->url, "http://", 7) == 0 || strncmp(p->url, "https://", 8) == 0) {
+        av_dict_set(&opts, "user_agent",
+                    "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36", 0);
+        av_dict_set(&opts, "headers",
+                    "Referer: https://music.163.com/\r\nX-Real-IP: 118.88.80.80\r\n", 0);
+        av_dict_set(&opts, "rw_timeout", "15000000", 0);
+        av_dict_set(&opts, "reconnect", "1", 0);
+        av_dict_set(&opts, "reconnect_at_eof", "1", 0);
+        av_dict_set(&opts, "reconnect_streamed", "1", 0);
+        av_dict_set(&opts, "reconnect_on_network_error", "1", 0);
+        av_dict_set(&opts, "reconnect_on_http_error", "4xx,5xx", 0);
+        av_dict_set(&opts, "reconnect_delay_max", "5", 0);
+        av_dict_set(&opts, "multiple_requests", "1", 0);
+    }
 
     fmt = avformat_alloc_context();
     if (!fmt) {
@@ -741,6 +753,7 @@ static void *audio_player_thread(void *arg)
         player_mark_ended(p);
         goto cleanup;
     }
+    if (dec->sample_rate <= 0) dec->sample_rate = out_rate;
 
 #if LIBAVUTIL_VERSION_INT >= AV_VERSION_INT(57, 28, 100)
     {
@@ -861,6 +874,10 @@ static void *audio_player_thread(void *arg)
                 }
                 player_mark_ended(p);
                 player_sleep_ms(20);
+                continue;
+            }
+            if (r == AVERROR(EAGAIN)) {
+                player_sleep_ms(5);
                 continue;
             }
             /* Non-EOF stream error: mark ended so UI does not stay stuck playing. */
@@ -1004,6 +1021,11 @@ int32_t npl_ui_audio_open(const char *url)
     p->thread_started = (pthread_create(&p->thread, NULL, audio_player_thread, p) == 0);
 #endif
     if (!p->thread_started) {
+#if defined(_WIN32)
+        DeleteCriticalSection(&p->lock);
+#else
+        pthread_mutex_destroy(&p->lock);
+#endif
         p->in_use = 0;
         return -1;
     }
@@ -1089,6 +1111,7 @@ int32_t npl_ui_audio_close(int32_t handle)
     p->stop_req = 1;
     p->playing = 0;
     player_unlock(p);
+    p->in_use = 0;
     if (p->thread_started) {
 #if defined(_WIN32)
         WaitForSingleObject(p->thread, INFINITE);
