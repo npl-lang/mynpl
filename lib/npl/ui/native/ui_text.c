@@ -479,11 +479,10 @@ static int get_font_metrics(int px_size, int weight, int family,
             }
 #elif defined(__APPLE__)
             {
-                CTFontRef font = mac_make_base_font(px_size, weight, family);
+                CTFontRef font = mac_get_base_font(px_size, weight, family);
                 if (font) {
                     m->ascent = (float)CTFontGetAscent(font);
                     m->descent = (float)CTFontGetDescent(font);
-                    CFRelease(font);
                 }
             }
 #endif
