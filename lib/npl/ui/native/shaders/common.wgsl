@@ -39,7 +39,7 @@ fn sd_continuous_box(p: vec2<f32>, half_size: vec2<f32>, radii: vec4<f32>) -> f3
   let r_pair = select(radii.xw, radii.yz, p.x > 0.0);
   let r = select(r_pair.x, r_pair.y, p.y > 0.0);
   let min_half = min(half_size.x, half_size.y);
-  if (r <= 0.5 || r >= min_half) {
+  if (r <= 0.5) {
     return sd_rounded_box(p, half_size, radii);
   }
   let r_ext = min(r * 1.52, min_half);
