@@ -179,66 +179,88 @@
 
     ;; One frame tick shared by the interactive and headless loops.
     ;; Returns -1 when the window closed, 1 when a frame was submitted, and 0
-    ;; when the frame was idle (no dirty state).
-    (define last-submit-failed? #f)
+    ;; when the frame was idle (no dirty state or window occluded/minimized).
+    (define submit-fail-streak 0)
+    (define window-was-hidden? #f)
 
     (define (ui-tick! h sr dl ev-bv tx-bv info-bv mx-box my-box last-appearance
                       last-cursor dt alt-solo-box)
-      (let* ((active-anims (ui-scene-tick (/ 1.0 120.0)))
-             (_ (if (> active-anims 0) (scene-dirty-set! #t)))
-             (dirty (scene-dirty?))
-             (timeout (cond (last-submit-failed? 16)
-                            (dirty 0)
-                            ((> active-anims 0) 8)
-                            (else 500)))
-             (cnt (ui-window-poll h timeout ev-bv tx-bv)))
-        (ui-drain-main-queue!)
-        (sync-window-appearance! h last-appearance)
-        (let ((closed? (if (> cnt 0)
-                           (dispatch-events! sr ev-bv tx-bv cnt mx-box my-box
-                                             h last-cursor dt alt-solo-box)
-                           #f)))
-          (if closed?
-              -1
-              (if (not (scene-dirty?))
-                  0
+      (let ((visible? (ui-window-visible? h)))
+        (if (not visible?)
+            (begin
+              (set! window-was-hidden? #t)
+              (let ((cnt (ui-window-poll h 250 ev-bv tx-bv)))
+                (ui-drain-main-queue!)
+                (if (and (> cnt 0)
+                         (dispatch-events! sr ev-bv tx-bv cnt mx-box my-box
+                                           h last-cursor dt alt-solo-box))
+                    -1
+                    0)))
+            (begin
+              (if window-was-hidden?
                   (begin
-                    (ui-text-begin-frame)
-                    (ui-window-info h info-bv)
-                    (let* ((pw (bv-ref-i32-le info-bv 0))
-                           (ph (bv-ref-i32-le info-bv 4))
-                           (sc (bv-ref-f32-le info-bv 8))
-                           (scale (if (> sc 0.0) sc 1.0))
-                           (lw (/ (inexact pw) scale))
-                           (lh (/ (inexact ph) scale)))
-                      (let ((old (signal-get window-size-signal)))
-                        (if (or (not (= (vector-ref old 0) lw))
-                                (not (= (vector-ref old 1) lh)))
-                            (signal-set! window-size-signal (vector lw lh))))
-                      (if (and (> lw 0.0) (> lh 0.0))
+                    (set! window-was-hidden? #f)
+                    (set! submit-fail-streak 0)
+                    (scene-dirty-set! #t)))
+              (let* ((active-anims (ui-scene-tick (/ 1.0 120.0)))
+                     (_ (if (> active-anims 0) (scene-dirty-set! #t)))
+                     (dirty (scene-dirty?))
+                     (backoff (cond ((= submit-fail-streak 0) 0)
+                                    ((= submit-fail-streak 1) 16)
+                                    ((= submit-fail-streak 2) 64)
+                                    (else 250)))
+                     (timeout (cond ((> backoff 0) backoff)
+                                    (dirty 0)
+                                    ((> active-anims 0) 8)
+                                    (else 500)))
+                     (cnt (ui-window-poll h timeout ev-bv tx-bv)))
+                (ui-drain-main-queue!)
+                (sync-window-appearance! h last-appearance)
+                (let ((closed? (if (> cnt 0)
+                                   (dispatch-events! sr ev-bv tx-bv cnt mx-box my-box
+                                                     h last-cursor dt alt-solo-box)
+                                   #f)))
+                  (if closed?
+                      -1
+                      (if (not (scene-dirty?))
+                          0
                           (begin
-                            (parameterize ((ui-scale-factor scale))
-                              (scene-layout! sr lw lh)
-                              (let-values (((r g b) (decode-bg-rgb)))
-                                (scene-paint! sr dl r g b)))
-                            ;; Keep the frame dirty until a real submit
-                            ;; succeeds; the first surface texture can fail
-                            ;; before the native window is mapped.
-                            (if (= (ui-frame-submit h (draw-list-bytes dl)
-                                                    (draw-list-length dl))
-                                   0)
-                                (begin
-                                  (set! last-submit-failed? #f)
-                                  (if dt (devtools-record-frame! dt (scene-root-node sr)))
-                                  (scene-dirty-set! #f)
-                                  1)
-                                (begin
-                                  (set! last-submit-failed? #t)
-                                  (scene-dirty-set! #t)
-                                  0)))
-                          (begin
-                            (scene-dirty-set! #t)
-                            0)))))))))
+                            (ui-text-begin-frame)
+                            (ui-window-info h info-bv)
+                            (let* ((pw (bv-ref-i32-le info-bv 0))
+                                   (ph (bv-ref-i32-le info-bv 4))
+                                   (sc (bv-ref-f32-le info-bv 8))
+                                   (scale (if (> sc 0.0) sc 1.0))
+                                   (lw (/ (inexact pw) scale))
+                                   (lh (/ (inexact ph) scale)))
+                              (let ((old (signal-get window-size-signal)))
+                                (if (or (not (= (vector-ref old 0) lw))
+                                        (not (= (vector-ref old 1) lh)))
+                                    (signal-set! window-size-signal (vector lw lh))))
+                              (if (and (> lw 0.0) (> lh 0.0))
+                                  (begin
+                                    (parameterize ((ui-scale-factor scale))
+                                      (scene-layout! sr lw lh)
+                                      (let-values (((r g b) (decode-bg-rgb)))
+                                        (scene-paint! sr dl r g b)))
+                                    (if (= (ui-frame-submit h (draw-list-bytes dl)
+                                                            (draw-list-length dl))
+                                           0)
+                                        (begin
+                                          (set! submit-fail-streak 0)
+                                          (if dt (devtools-record-frame! dt (scene-root-node sr)))
+                                          (scene-dirty-set! #f)
+                                          1)
+                                        (begin
+                                          (set! submit-fail-streak (min 4 (+ submit-fail-streak 1)))
+                                          ;; Keep dirty only for initial retry; back off if occluded/unmapped
+                                          (if (< submit-fail-streak 4)
+                                              (scene-dirty-set! #t)
+                                              (scene-dirty-set! #f))
+                                          0)))
+                                  (begin
+                                    (scene-dirty-set! #f)
+                                    0))))))))))))
 
     ;; Run a single headless offscreen frame and return the RGBA8 bytevector.
     ;; Optional scale renders `width x height` logical units into a

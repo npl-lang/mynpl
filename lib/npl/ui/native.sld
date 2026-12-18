@@ -5,7 +5,7 @@
 (define-library (npl ui native)
   (export ui-native-available?
           ui-window-create ui-headless-create ui-headless-set-scale ui-window-destroy
-          ui-window-info ui-window-poll ui-window-wake ui-window-set-ime-rect
+          ui-window-info ui-window-visible? ui-window-poll ui-window-wake ui-window-set-ime-rect
           ui-window-set-appearance ui-window-set-cursor ui-window-title
           ui-window-bind-scene
           ui-window-unbind-scene
@@ -96,24 +96,24 @@
     (define KEY-ALT 264)
     (define KEY-F12 290)
 
-    (define (bv-set-u32-le! bv off val)
+    (define (scheme-bv-set-u32-le! bv off val)
       (let ((v (exact (floor (if (< val 0) (+ val 4294967296) val)))))
         (bytevector-u8-set! bv off (modulo v 256))
         (bytevector-u8-set! bv (+ off 1) (modulo (quotient v 256) 256))
         (bytevector-u8-set! bv (+ off 2) (modulo (quotient v 65536) 256))
         (bytevector-u8-set! bv (+ off 3) (modulo (quotient v 16777216) 256))))
 
-    (define (bv-ref-u32-le bv off)
+    (define (scheme-bv-ref-u32-le bv off)
       (+ (bytevector-u8-ref bv off)
          (* 256 (bytevector-u8-ref bv (+ off 1)))
          (* 65536 (bytevector-u8-ref bv (+ off 2)))
          (* 16777216 (bytevector-u8-ref bv (+ off 3)))))
 
-    (define (bv-set-i32-le! bv off val)
-      (bv-set-u32-le! bv off (if (< val 0) (+ val 4294967296) val)))
+    (define (scheme-bv-set-i32-le! bv off val)
+      (scheme-bv-set-u32-le! bv off (if (< val 0) (+ val 4294967296) val)))
 
-    (define (bv-ref-i32-le bv off)
-      (let ((u (bv-ref-u32-le bv off)))
+    (define (scheme-bv-ref-i32-le bv off)
+      (let ((u (scheme-bv-ref-u32-le bv off)))
         (if (>= u 2147483648) (- u 4294967296) u)))
 
     ;; Pure R7RS fallback for environments without libnpl_ui; the native
@@ -165,6 +165,7 @@
        (define headless-set-scale-raw #f)
        (define win-destroy-raw #f)
        (define win-info-raw #f)
+       (define win-visible-raw #f)
        (define win-poll-raw #f)
        (define win-wake-raw #f)
        (define win-ime-raw #f)
@@ -229,6 +230,12 @@
        (define aud-close-raw #f)
        (define aud-status-raw #f)
        (define img-decode-raw #f)
+       (define bv-ref-u32-raw #f)
+       (define bv-set-u32-raw #f)
+       (define bv-ref-i32-raw #f)
+       (define bv-set-i32-raw #f)
+       (define bv-ref-f32-raw #f)
+       (define bv-set-f32-raw #f)
 
        (define (ui-native-available?)
          (if loaded?
@@ -249,6 +256,7 @@
                            (set! headless-set-scale-raw (ffi-procedure "npl_ui_headless_set_scale" 2))
                            (set! win-destroy-raw (ffi-procedure "npl_ui_window_destroy" 1))
                            (set! win-info-raw (ffi-procedure "npl_ui_window_info" 2))
+                           (set! win-visible-raw (ffi-procedure "npl_ui_window_is_visible" 1))
                            (set! win-poll-raw (ffi-procedure "npl_ui_window_poll" 4))
                            (set! win-wake-raw (ffi-procedure "npl_ui_window_wake" 1))
                            (set! win-ime-raw (ffi-procedure "npl_ui_window_set_ime_rect" 5))
@@ -313,6 +321,12 @@
                            (set! aud-close-raw (ffi-procedure "npl_ui_audio_close_ffi" 1))
                            (set! aud-status-raw (ffi-procedure "npl_ui_audio_status_ffi" 2))
                            (set! img-decode-raw (ffi-procedure "npl_ui_media_decode_image_ffi" 3))
+                           (set! bv-ref-u32-raw (ffi-procedure "npl_ui_bv_ref_u32_le_ffi" 2))
+                           (set! bv-set-u32-raw (ffi-procedure "npl_ui_bv_set_u32_le_ffi" 3))
+                           (set! bv-ref-i32-raw (ffi-procedure "npl_ui_bv_ref_i32_le_ffi" 2))
+                           (set! bv-set-i32-raw (ffi-procedure "npl_ui_bv_set_i32_le_ffi" 3))
+                           (set! bv-ref-f32-raw (ffi-procedure "npl_ui_bv_ref_f32_le_ffi" 2))
+                           (set! bv-set-f32-raw (ffi-procedure "npl_ui_bv_set_f32_le_ffi" 3))
                            (set! loaded? (and win-create-raw headless-create-raw
                                               frame-submit-raw layout-raw
                                               win-appearance-raw win-cursor-raw win-title-raw
@@ -352,11 +366,40 @@
           (bits-f32-raw u)
           (scheme-bits->f32 u)))
 
+    (define (bv-ref-u32-le bv off)
+      (if (and loaded? bv-ref-u32-raw)
+          (bv-ref-u32-raw bv off)
+          (scheme-bv-ref-u32-le bv off)))
+
+    (define (bv-set-u32-le! bv off val)
+      (if (and loaded? bv-set-u32-raw)
+          (bv-set-u32-raw bv off val)
+          (scheme-bv-set-u32-le! bv off val)))
+
+    (define (bv-ref-i32-le bv off)
+      (if (and loaded? bv-ref-i32-raw)
+          (bv-ref-i32-raw bv off)
+          (scheme-bv-ref-i32-le bv off)))
+
+    (define (bv-set-i32-le! bv off val)
+      (if (and loaded? bv-set-i32-raw)
+          (bv-set-i32-raw bv off val)
+          (scheme-bv-set-i32-le! bv off val)))
+
     (define (bv-set-f32-le! bv off x)
-      (bv-set-u32-le! bv off (f32->bits x)))
+      (if (and loaded? bv-set-f32-raw)
+          (bv-set-f32-raw bv off x)
+          (bv-set-u32-le! bv off (f32->bits x))))
 
     (define (bv-ref-f32-le bv off)
-      (bits->f32 (bv-ref-u32-le bv off)))
+      (if (and loaded? bv-ref-f32-raw)
+          (bv-ref-f32-raw bv off)
+          (bits->f32 (bv-ref-u32-le bv off))))
+
+    (define (ui-window-visible? handle)
+      (if (and (ui-native-available?) win-visible-raw)
+          (= (win-visible-raw handle) 1)
+          #t))
 
     (define (ui-window-create title width height)
       (require-ui-native!)

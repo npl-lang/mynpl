@@ -167,6 +167,21 @@ NplVal npl_ui_window_info(NplVal h_v, NplVal out_v)
     return npl_fixnum(0);
 }
 
+/* (ui-window-visible? handle) -> 1 if visible/not occluded, 0 if hidden/minimized/occluded */
+NplVal npl_ui_window_is_visible(NplVal h_v)
+{
+    NplUiWindowSlot *slot;
+    int vis = 1;
+    if (!npl_is_fixnum(h_v)) return npl_fixnum(0);
+    slot = npl_ui_slot_acquire(npl_fixnum_value(h_v));
+    if (!slot) return npl_fixnum(0);
+    if (slot->platform) {
+        vis = npl_ui_platform_is_visible(slot->platform);
+    }
+    npl_ui_slot_release(slot);
+    return npl_fixnum(vis ? 1 : 0);
+}
+
 /* (ui-window-poll handle timeout-ms events-bv text-bv) -> event count or -1 */
 NplVal npl_ui_window_poll(NplVal h_v, NplVal timeout_v,
                           NplVal events_v, NplVal text_v)
@@ -1023,4 +1038,84 @@ NplVal npl_ui_media_decode_image_ffi(NplVal data_v, NplVal w_v, NplVal h_v)
         bv->data, bv->length,
         (int32_t)npl_fixnum_value(w_v),
         (int32_t)npl_fixnum_value(h_v)));
+}
+
+/* Fast zero-allocation little-endian bytevector primitives for hot loops */
+NplVal npl_ui_bv_ref_u32_le_ffi(NplVal bv_v, NplVal off_v)
+{
+    const NplBytevector *bv = bv_const(bv_v);
+    size_t off;
+    uint32_t v = 0;
+    if (!bv || !npl_is_fixnum(off_v)) return npl_fixnum(0);
+    off = (size_t)npl_fixnum_value(off_v);
+    if (off + 4u > bv->length) return npl_fixnum(0);
+    memcpy(&v, bv->data + off, 4u);
+    return npl_fixnum((int64_t)v);
+}
+
+NplVal npl_ui_bv_set_u32_le_ffi(NplVal bv_v, NplVal off_v, NplVal val_v)
+{
+    NplBytevector *bv = bv_mut(bv_v);
+    size_t off;
+    uint32_t v;
+    if (!bv || !npl_is_fixnum(off_v)) return npl_fixnum(-1);
+    off = (size_t)npl_fixnum_value(off_v);
+    if (off + 4u > bv->length) return npl_fixnum(-1);
+    if (npl_is_fixnum(val_v)) {
+        v = (uint32_t)(uint64_t)npl_fixnum_value(val_v);
+    } else {
+        v = (uint32_t)npl_ffi_to_uint64(val_v, 0xFFFFFFFFu, "uint32_t", "bv-set-u32-le!");
+    }
+    memcpy(bv->data + off, &v, 4u);
+    return npl_fixnum(0);
+}
+
+NplVal npl_ui_bv_ref_i32_le_ffi(NplVal bv_v, NplVal off_v)
+{
+    const NplBytevector *bv = bv_const(bv_v);
+    size_t off;
+    int32_t v = 0;
+    if (!bv || !npl_is_fixnum(off_v)) return npl_fixnum(0);
+    off = (size_t)npl_fixnum_value(off_v);
+    if (off + 4u > bv->length) return npl_fixnum(0);
+    memcpy(&v, bv->data + off, 4u);
+    return npl_fixnum((int64_t)v);
+}
+
+NplVal npl_ui_bv_set_i32_le_ffi(NplVal bv_v, NplVal off_v, NplVal val_v)
+{
+    NplBytevector *bv = bv_mut(bv_v);
+    size_t off;
+    int32_t v;
+    if (!bv || !npl_is_fixnum(off_v)) return npl_fixnum(-1);
+    off = (size_t)npl_fixnum_value(off_v);
+    if (off + 4u > bv->length) return npl_fixnum(-1);
+    v = (int32_t)npl_fixnum_value(val_v);
+    memcpy(bv->data + off, &v, 4u);
+    return npl_fixnum(0);
+}
+
+NplVal npl_ui_bv_ref_f32_le_ffi(NplVal bv_v, NplVal off_v)
+{
+    const NplBytevector *bv = bv_const(bv_v);
+    size_t off;
+    float v = 0.0f;
+    if (!bv || !npl_is_fixnum(off_v)) return npl_float(0.0);
+    off = (size_t)npl_fixnum_value(off_v);
+    if (off + 4u > bv->length) return npl_float(0.0);
+    memcpy(&v, bv->data + off, 4u);
+    return npl_float((double)v);
+}
+
+NplVal npl_ui_bv_set_f32_le_ffi(NplVal bv_v, NplVal off_v, NplVal val_v)
+{
+    NplBytevector *bv = bv_mut(bv_v);
+    size_t off;
+    float v;
+    if (!bv || !npl_is_fixnum(off_v)) return npl_fixnum(-1);
+    off = (size_t)npl_fixnum_value(off_v);
+    if (off + 4u > bv->length) return npl_fixnum(-1);
+    v = (float)npl_real_double(val_v);
+    memcpy(bv->data + off, &v, 4u);
+    return npl_fixnum(0);
 }

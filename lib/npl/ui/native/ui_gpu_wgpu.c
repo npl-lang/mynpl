@@ -698,6 +698,24 @@ static int wgpu_submit_frame(NplUiGpuContext *ctx, const uint8_t *cmd_bytes,
     if (!ctx) return -1;
     if (npl_ui_gpu_parse_draw_cmds(ctx, cmd_bytes, cmd_len, clear_rgba) != 0) return -1;
 
+    /* Acquire surface texture BEFORE writing GPU staging buffers so occluded /
+     * failed frames never allocate Metal/DX12 staging buffers, and always poll
+     * on failure so deferred GPU allocations are reclaimed. */
+    memset(&surf_tex, 0, sizeof(surf_tex));
+    if (ctx->surface) {
+        wgpuSurfaceGetCurrentTexture(ctx->surface, &surf_tex);
+        if (surf_tex.status != WGPUSurfaceGetCurrentTextureStatus_SuccessOptimal &&
+            surf_tex.status != WGPUSurfaceGetCurrentTextureStatus_SuccessSuboptimal) {
+            if (surf_tex.texture) wgpuTextureRelease(surf_tex.texture);
+            configure_surface(ctx, ctx->width, ctx->height);
+            wgpuDevicePoll(ctx->device, 1, NULL);
+            return -1;
+        }
+        target_view = wgpuTextureCreateView(surf_tex.texture, NULL);
+    } else {
+        target_view = ctx->offscreen_view;
+    }
+
     uniforms.viewport_w = logical_w > 0.0f ? logical_w : (float)ctx->width;
     uniforms.viewport_h = logical_h > 0.0f ? logical_h : (float)ctx->height;
     uniforms.scale = scale > 0.0f ? scale : 1.0f;
@@ -708,7 +726,14 @@ static int wgpu_submit_frame(NplUiGpuContext *ctx, const uint8_t *cmd_bytes,
         size_t bytes = ctx->quads_len * sizeof(NplUiQuadInstance);
         if (npl_ui_gpu_ensure_buffer(ctx->device, &ctx->quad_buf, &ctx->quad_buf_cap,
                               bytes, WGPUBufferUsage_Storage,
-                              "npl_ui_quads") != 0) return -1;
+                              "npl_ui_quads") != 0) {
+            if (ctx->surface) {
+                wgpuTextureViewRelease(target_view);
+                wgpuTextureRelease(surf_tex.texture);
+                wgpuDevicePoll(ctx->device, 1, NULL);
+            }
+            return -1;
+        }
         wgpuQueueWriteBuffer(ctx->queue, ctx->quad_buf, 0, ctx->quads, bytes);
 
         if (!ctx->quad_bg || ctx->quad_bg_buf != ctx->quad_buf ||
@@ -739,6 +764,11 @@ static int wgpu_submit_frame(NplUiGpuContext *ctx, const uint8_t *cmd_bytes,
         if (npl_ui_gpu_ensure_buffer(ctx->device, &ctx->glyph_buf, &ctx->glyph_buf_cap,
                               bytes, WGPUBufferUsage_Storage,
                               "npl_ui_glyphs") != 0) {
+            if (ctx->surface) {
+                wgpuTextureViewRelease(target_view);
+                wgpuTextureRelease(surf_tex.texture);
+                wgpuDevicePoll(ctx->device, 1, NULL);
+            }
             return -1;
         }
         wgpuQueueWriteBuffer(ctx->queue, ctx->glyph_buf, 0, ctx->glyphs, bytes);
@@ -777,6 +807,11 @@ static int wgpu_submit_frame(NplUiGpuContext *ctx, const uint8_t *cmd_bytes,
         if (npl_ui_gpu_ensure_buffer(ctx->device, &ctx->path_buf, &ctx->path_buf_cap,
                               bytes, WGPUBufferUsage_Vertex,
                               "npl_ui_paths") != 0) {
+            if (ctx->surface) {
+                wgpuTextureViewRelease(target_view);
+                wgpuTextureRelease(surf_tex.texture);
+                wgpuDevicePoll(ctx->device, 1, NULL);
+            }
             return -1;
         }
         wgpuQueueWriteBuffer(ctx->queue, ctx->path_buf, 0, ctx->paths, bytes);
@@ -794,20 +829,6 @@ static int wgpu_submit_frame(NplUiGpuContext *ctx, const uint8_t *cmd_bytes,
             ctx->path_bg = wgpuDeviceCreateBindGroup(ctx->device, &bgd);
         }
         path_bg = ctx->path_bg;
-    }
-
-    memset(&surf_tex, 0, sizeof(surf_tex));
-    if (ctx->surface) {
-        wgpuSurfaceGetCurrentTexture(ctx->surface, &surf_tex);
-        if (surf_tex.status != WGPUSurfaceGetCurrentTextureStatus_SuccessOptimal &&
-            surf_tex.status != WGPUSurfaceGetCurrentTextureStatus_SuccessSuboptimal) {
-            if (surf_tex.texture) wgpuTextureRelease(surf_tex.texture);
-            configure_surface(ctx, ctx->width, ctx->height);
-            return -1;
-        }
-        target_view = wgpuTextureCreateView(surf_tex.texture, NULL);
-    } else {
-        target_view = ctx->offscreen_view;
     }
 
     use_glass = ctx->glasses_len > 0 || ctx->material_cmds_len > 0;

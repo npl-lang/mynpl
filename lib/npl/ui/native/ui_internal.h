@@ -303,6 +303,7 @@ NplUiPlatformWindow *npl_ui_platform_create_window(
 void npl_ui_platform_destroy_window(NplUiPlatformWindow *win);
 void npl_ui_platform_get_size(NplUiPlatformWindow *win, int *out_w, int *out_h,
                               float *out_scale);
+int npl_ui_platform_is_visible(NplUiPlatformWindow *win);
 void npl_ui_platform_poll_events(NplUiPlatformWindow *win);
 void npl_ui_platform_wait_events(NplUiPlatformWindow *win, int timeout_ms);
 void npl_ui_platform_wake(NplUiPlatformWindow *win);

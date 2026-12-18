@@ -30,7 +30,13 @@
 
     (define (nune-visualizer-widget width height spec-sig mode-sig on-cycle)
       (let ((wf (inexact width))
-            (hf (inexact height)))
+            (hf (inexact height))
+            ;; Reusable path builders to avoid per-frame bytevector allocations
+            (pb-fill (make-path))
+            (pb-line (make-path))
+            (p1 (make-path))
+            (p2 (make-path))
+            (p3 (make-path)))
         (pressable
           (lambda (_) (on-cycle))
           (lambda (h _a _f)
@@ -74,9 +80,9 @@
 
                         ;; Mode 3: Smooth Neon Frequency Curve + Fill
                         ((eq? mode 'curve)
-                         (let* ((step (/ w (inexact (max 1 (- n 1)))))
-                                (pb-fill (make-path))
-                                (pb-line (make-path)))
+                         (let ((step (/ w (inexact (max 1 (- n 1))))))
+                           (path-reset! pb-fill)
+                           (path-reset! pb-line)
                            (path-move-to! pb-fill 0.0 h)
                            (let loop ((i 0))
                              (if (< i n)
@@ -114,14 +120,16 @@
                            (let ((r1 (max 6.0 (* max-r (+ 0.35 (* 0.65 bass)))))
                                  (r2 (max 5.0 (* max-r (+ 0.25 (* 0.55 mid)))))
                                  (r3 (max 4.0 (* max-r (+ 0.15 (* 0.45 high))))))
-                             (let ((p1 (make-path)) (p2 (make-path)) (p3 (make-path)))
-                               (path-arc! p1 cx cy r1 0.0 6.28318)
-                               (path-arc! p2 cx cy r2 0.0 6.28318)
-                               (path-arc! p3 cx cy r3 0.0 6.28318)
-                               (painter-path! p p1 #xF36F21AA 2.5 #f)
-                               (painter-path! p p2 #xED008CCC 2.2 #f)
-                               (painter-path! p p3 #x00C8FFCC 1.8 #f)
-                               (painter-circle! p cx cy (max 3.0 (* 8.0 bass)) ZUNE-MAGENTA))))))))))))))
+                             (path-reset! p1)
+                             (path-reset! p2)
+                             (path-reset! p3)
+                             (path-arc! p1 cx cy r1 0.0 6.28318)
+                             (path-arc! p2 cx cy r2 0.0 6.28318)
+                             (path-arc! p3 cx cy r3 0.0 6.28318)
+                             (painter-path! p p1 #xF36F21AA 2.5 #f)
+                             (painter-path! p p2 #xED008CCC 2.2 #f)
+                             (painter-path! p p3 #x00C8FFCC 1.8 #f)
+                             (painter-circle! p cx cy (max 3.0 (* 8.0 bass)) ZUNE-MAGENTA)))))))))))))
 
     ;; ---- 5-Band Parametric Equalizer Drawer ---------------------------
     (define EQ-BAND-LABELS '#("60Hz" "230Hz" "910Hz" "3.6k" "14k"))

@@ -253,18 +253,95 @@ static void rasterize_fallback_glyph(uint32_t cp, int px_size, AtlasGlyph *out)
 }
 
 #ifdef __APPLE__
-static CTFontRef mac_make_base_font(int px_size, int weight, int family)
+#define MAC_FONT_CACHE_CAP 32
+
+typedef struct {
+    int used;
+    int px_size;
+    int bold;
+    int family;
+    int bucket; /* 0 = base, 1 = CJK, 2 = symbol/other fallback */
+    CTFontRef font;
+} MacFontCacheEntry;
+
+static MacFontCacheEntry g_mac_font_cache[MAC_FONT_CACHE_CAP];
+static uint32_t g_mac_font_cache_cursor = 0;
+
+static CTFontRef mac_font_cache_get(int px_size, int bold, int family, int bucket)
 {
-    CTFontUIFontType type = family == 1 ? kCTFontUIFontUserFixedPitch
-                                        : (weight >= 600 ? kCTFontUIFontEmphasizedSystem
-                                                         : kCTFontUIFontSystem);
-    CTFontRef font = CTFontCreateUIFontForLanguage(type, (CGFloat)px_size, NULL);
+    int i;
+    for (i = 0; i < MAC_FONT_CACHE_CAP; i++) {
+        MacFontCacheEntry *e = &g_mac_font_cache[i];
+        if (e->used && e->px_size == px_size && e->bold == bold &&
+            e->family == family && e->bucket == bucket && e->font) {
+            return e->font;
+        }
+    }
+    return NULL;
+}
+
+static void mac_font_cache_put(int px_size, int bold, int family, int bucket,
+                               CTFontRef font)
+{
+    int i;
+    MacFontCacheEntry *slot = NULL;
+    if (!font) return;
+    for (i = 0; i < MAC_FONT_CACHE_CAP; i++) {
+        MacFontCacheEntry *e = &g_mac_font_cache[i];
+        if (e->used && e->px_size == px_size && e->bold == bold &&
+            e->family == family && e->bucket == bucket) {
+            slot = e;
+            break;
+        }
+        if (!e->used && !slot) slot = e;
+    }
+    if (!slot) {
+        slot = &g_mac_font_cache[g_mac_font_cache_cursor % MAC_FONT_CACHE_CAP];
+        g_mac_font_cache_cursor++;
+    }
+    if (slot->used && slot->font) CFRelease(slot->font);
+    CFRetain(font);
+    slot->used = 1;
+    slot->px_size = px_size;
+    slot->bold = bold;
+    slot->family = family;
+    slot->bucket = bucket;
+    slot->font = font;
+}
+
+static int mac_fallback_bucket(uint32_t cp)
+{
+    if ((cp >= 0x2E80 && cp <= 0x9FFF) ||
+        (cp >= 0xF900 && cp <= 0xFAFF) ||
+        (cp >= 0xFF00 && cp <= 0xFFEF)) {
+        return 1;
+    }
+    return 2;
+}
+
+/* Returns a borrowed (cached) base font; caller must CFRetain if returning ownership. */
+static CTFontRef mac_get_base_font(int px_size, int weight, int family)
+{
+    int bold = weight >= 600 ? 1 : 0;
+    CTFontRef cached = mac_font_cache_get(px_size, bold, family, 0);
+    CTFontUIFontType type;
+    CTFontRef font;
+    if (cached) return cached;
+    type = family == 1 ? kCTFontUIFontUserFixedPitch
+                       : (bold ? kCTFontUIFontEmphasizedSystem
+                               : kCTFontUIFontSystem);
+    font = CTFontCreateUIFontForLanguage(type, (CGFloat)px_size, NULL);
     if (!font) {
         font = CTFontCreateWithName(
-            weight >= 600 ? CFSTR("HelveticaNeue-Bold") : CFSTR("HelveticaNeue"),
+            bold ? CFSTR("HelveticaNeue-Bold") : CFSTR("HelveticaNeue"),
             (CGFloat)px_size, NULL);
     }
-    return font;
+    if (font) {
+        mac_font_cache_put(px_size, bold, family, 0, font);
+        CFRelease(font);
+        return mac_font_cache_get(px_size, bold, family, 0);
+    }
+    return NULL;
 }
 
 static CFStringRef mac_string_for_cp(uint32_t cp, UniChar *chars,
@@ -288,36 +365,56 @@ static CTFontRef mac_glyph_font(uint32_t cp, int px_size, int weight,
 {
     UniChar chars[2];
     CFIndex count = 0;
-    CFStringRef str = mac_string_for_cp(cp, chars, &count);
+    int bold = weight >= 600 ? 1 : 0;
     CTFontRef base;
     CGGlyph glyph = 0;
 
-    if (!str) return NULL;
-    base = mac_make_base_font(px_size, weight, family);
-    if (!base) {
-        CFRelease(str);
-        return NULL;
+    if (cp <= 0xFFFF) {
+        chars[0] = (UniChar)cp;
+        count = 1;
+    } else {
+        uint32_t v = cp - 0x10000;
+        chars[0] = (UniChar)(0xD800 + (v >> 10));
+        chars[1] = (UniChar)(0xDC00 + (v & 0x3FF));
+        count = 2;
     }
+
+    base = mac_get_base_font(px_size, weight, family);
+    if (!base) return NULL;
     if (CTFontGetGlyphsForCharacters(base, chars, &glyph, count) && glyph != 0) {
-        CFRelease(str);
+        CFRetain(base);
         *out_glyph = glyph;
         return base;
     }
+
+    /* Fast path: check cached fallback font for this script bucket before calling CoreText */
     {
-        CTFontRef fallback = CTFontCreateForString(
-            base, str, CFRangeMake(0, CFStringGetLength(str)));
-        CFRelease(base);
-        if (fallback) {
-            if (CTFontGetGlyphsForCharacters(fallback, chars, &glyph, count) &&
-                glyph != 0) {
-                CFRelease(str);
-                *out_glyph = glyph;
-                return fallback;
+        int bucket = mac_fallback_bucket(cp);
+        CTFontRef cached_fb = mac_font_cache_get(px_size, bold, family, bucket);
+        if (cached_fb &&
+            CTFontGetGlyphsForCharacters(cached_fb, chars, &glyph, count) &&
+            glyph != 0) {
+            CFRetain(cached_fb);
+            *out_glyph = glyph;
+            return cached_fb;
+        }
+        {
+            CFStringRef str = mac_string_for_cp(cp, chars, &count);
+            if (!str) return NULL;
+            CTFontRef fallback = CTFontCreateForString(
+                base, str, CFRangeMake(0, CFStringGetLength(str)));
+            CFRelease(str);
+            if (fallback) {
+                if (CTFontGetGlyphsForCharacters(fallback, chars, &glyph, count) &&
+                    glyph != 0) {
+                    mac_font_cache_put(px_size, bold, family, bucket, fallback);
+                    *out_glyph = glyph;
+                    return fallback;
+                }
+                CFRelease(fallback);
             }
-            CFRelease(fallback);
         }
     }
-    CFRelease(str);
     return NULL;
 }
 #endif
@@ -618,11 +715,18 @@ static size_t next_utf8_cp(const char *s, size_t len, size_t pos, uint32_t *out_
     return pos + 1;
 }
 
+static float quantize_font_size(float font_size)
+{
+    if (!(font_size > 0.0f)) return 14.0f;
+    return roundf(font_size * 2.0f) * 0.5f;
+}
+
 static void text_line_metrics(float font_size, int weight, float scale,
                               int family, float *out_line_h, float *out_ascent,
                               float *out_descent)
 {
-    int px = (int)lroundf(font_size > 0.0f ? font_size * scale : 14.0f * scale);
+    float qsize = quantize_font_size(font_size);
+    int px = (int)lroundf(qsize * scale);
     float ascent, descent, line_h;
     if (px < 6) px = 6;
     if (px > 512) px = 512;
@@ -633,7 +737,7 @@ static void text_line_metrics(float font_size, int weight, float scale,
     }
     ascent /= scale;
     descent /= scale;
-    line_h = ceilf((font_size > 0.0f ? font_size : 14.0f) * 1.38f);
+    line_h = ceilf(qsize * 1.38f);
     if (line_h < ascent + descent) line_h = ascent + descent;
     *out_line_h = line_h;
     *out_ascent = ascent;
@@ -644,13 +748,18 @@ int npl_ui_text_measure_uncached(const char *utf8, size_t len, float font_size,
                             int weight, float max_width, float scale,
                             int family, NplUiTextMetrics *out_metrics)
 {
+    float qsize = quantize_font_size(font_size);
     float line_h, ascent, descent, cur_x = 0.0f, max_x = 0.0f;
     int lines = 1;
     size_t pos = 0;
+    int px;
 
     if (!out_metrics) return -1;
     if (!(scale > 0.0f)) scale = 1.0f;
-    text_line_metrics(font_size, weight, scale, family, &line_h, &ascent, &descent);
+    text_line_metrics(qsize, weight, scale, family, &line_h, &ascent, &descent);
+    px = (int)lroundf(qsize * scale);
+    if (px < 6) px = 6;
+    if (px > 512) px = 512;
     if (!utf8) len = 0;
 
     while (pos < len) {
@@ -664,13 +773,8 @@ int npl_ui_text_measure_uncached(const char *utf8, size_t len, float font_size,
         }
         if (cp == '\r') continue;
         {
-            int px = (int)lroundf((font_size > 0.0f ? font_size : 14.0f) * scale);
-            const AtlasGlyph *g;
-            float adv;
-            if (px < 6) px = 6;
-            if (px > 512) px = 512;
-            g = get_or_rasterize_glyph(cp, px, weight, family);
-            adv = g ? g->advance / scale : (font_size > 0.0f ? font_size : 14.0f) * 0.6f;
+            const AtlasGlyph *g = get_or_rasterize_glyph(cp, px, weight, family);
+            float adv = g ? g->advance / scale : qsize * 0.6f;
             if (max_width > 0.0f && cur_x > 0.0f && cur_x + adv > max_width) {
                 if (cur_x > max_x) max_x = cur_x;
                 cur_x = 0.0f;
@@ -693,9 +797,8 @@ int npl_ui_text_shape_utf8(const char *utf8, size_t len, float font_size,
                            int weight, float max_width, float scale,
                            int wrap_mode, int family, uint8_t *out_glyphs,
                            size_t out_cap, uint32_t *out_count)
-
-
 {
+    float qsize = quantize_font_size(font_size);
     float line_h, ascent, descent, half_leading;
     float cur_x = 0.0f;
     float cur_y = 0.0f;
@@ -710,10 +813,10 @@ int npl_ui_text_shape_utf8(const char *utf8, size_t len, float font_size,
     if (!out_glyphs) return -1;
     if (!(scale > 0.0f)) scale = 1.0f;
     if (!utf8) len = 0;
-    text_line_metrics(font_size, weight, scale, family, &line_h, &ascent, &descent);
+    text_line_metrics(qsize, weight, scale, family, &line_h, &ascent, &descent);
     half_leading = (line_h - (ascent + descent)) * 0.5f;
     if (half_leading < 0.0f) half_leading = 0.0f;
-    px = (int)lroundf((font_size > 0.0f ? font_size : 14.0f) * scale);
+    px = (int)lroundf(qsize * scale);
     if (px < 6) px = 6;
     if (px > 512) px = 512;
 

@@ -368,6 +368,16 @@ void npl_ui_platform_get_size(NplUiPlatformWindow *win, int *out_w, int *out_h,
     if (out_scale) *out_scale = win->scale;
 }
 
+int npl_ui_platform_is_visible(NplUiPlatformWindow *win)
+{
+    if (!win || !win->dpy || !win->xwin) return 0;
+    XWindowAttributes attr;
+    if (XGetWindowAttributes(win->dpy, win->xwin, &attr)) {
+        return attr.map_state == IsViewable ? 1 : 0;
+    }
+    return 1;
+}
+
 void npl_ui_platform_poll_events(NplUiPlatformWindow *win)
 {
     if (!win || !win->dpy) return;

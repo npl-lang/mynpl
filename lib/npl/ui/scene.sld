@@ -63,18 +63,33 @@
             (set! next-node-id (+ id 1))
             id)))
 
-    ;; Dirty flags are the three low bits (CLEAN/LAYOUT/PAINT/TRANSFORM), so
-    ;; the masks stay in 0..7.  Keep this O(1) and allocation-free; the old
-    ;; recursive per-bit loops ran on every node mutation.
+    ;; Dirty flags are the three low bits (0..7). Precomputed 64-entry LUTs
+    ;; eliminate all quotient/odd? calls and numeric-tower dispatch in hot loops.
+    (define BIT-AND-LUT
+      '#(0 0 0 0 0 0 0 0
+         0 1 0 1 0 1 0 1
+         0 0 2 2 0 0 2 2
+         0 1 2 3 0 1 2 3
+         0 0 0 0 4 4 4 4
+         0 1 0 1 4 5 4 5
+         0 0 2 2 4 4 6 6
+         0 1 2 3 4 5 6 7))
+
+    (define BIT-OR-LUT
+      '#(0 1 2 3 4 5 6 7
+         1 1 3 3 5 5 7 7
+         2 3 2 3 6 7 6 7
+         3 3 3 3 7 7 7 7
+         4 5 6 7 4 5 6 7
+         5 5 7 7 5 5 7 7
+         6 7 6 7 6 7 6 7
+         7 7 7 7 7 7 7 7))
+
     (define (bit-and a b)
-      (+ (if (and (odd? a) (odd? b)) 1 0)
-         (if (and (odd? (quotient a 2)) (odd? (quotient b 2))) 2 0)
-         (if (and (odd? (quotient a 4)) (odd? (quotient b 4))) 4 0)))
+      (vector-ref BIT-AND-LUT (+ (* a 8) b)))
 
     (define (bit-or a b)
-      (+ (if (or (odd? a) (odd? b)) 1 0)
-         (if (or (odd? (quotient a 2)) (odd? (quotient b 2))) 2 0)
-         (if (or (odd? (quotient a 4)) (odd? (quotient b 4))) 4 0)))
+      (vector-ref BIT-OR-LUT (+ (* a 8) b)))
 
     ;; A frame-level dirty flag lets the driver skip layout/paint/submit
     ;; entirely when nothing changed.  Node mutations set it; the frame loop

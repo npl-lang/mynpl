@@ -79,12 +79,12 @@
     (define-record-type <ui-effect>
       (%make-ui-effect thunk state deps queued? disposed? owner)
       %ui-effect?
-      (thunk eff-thunk)
+      (thunk eff-thunk eff-thunk-set!)
       (state eff-state eff-state-set!)    ; 'clean | 'check | 'dirty
       (deps eff-deps eff-deps-set!)
       (queued? eff-queued? eff-queued-set!)
       (disposed? eff-disposed? eff-disposed-set!)
-      (owner eff-owner))
+      (owner eff-owner eff-owner-set!))
 
     ;; Public callable wrappers store their underlying record in a side table
     ;; or closure; here we return a procedure for ergonomic (sig) reads and
@@ -292,7 +292,12 @@
           (begin
             (eff-disposed-set! eff #t)
             (unlink-deps! eff (eff-deps eff))
-            (eff-deps-set! eff '()))))
+            (eff-deps-set! eff '())
+            (eff-thunk-set! eff #f)
+            (let ((own (eff-owner eff)))
+              (eff-owner-set! eff #f)
+              (if (and own (not (owner-disposed? own)))
+                  (owner-effects-set! own (delete eff (owner-effects own) eq?)))))))
 
     (define (create-effect thunk)
       (let* ((own (current-owner))

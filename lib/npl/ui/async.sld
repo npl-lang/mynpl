@@ -20,10 +20,16 @@
         (thunk)))
 
     ;; Pending main-thread callbacks pushed from worker virtual threads
+    ;; Stored in reverse order (O(1) cons on enqueue, reversed on drain)
     (define main-queue '())
+    (define main-queue-len 0)
+    (define MAIN-QUEUE-MAX 2048)
 
     (define (ui-enqueue-main! thunk)
-      (set! main-queue (append main-queue (list thunk)))
+      (if (< main-queue-len MAIN-QUEUE-MAX)
+          (begin
+            (set! main-queue (cons thunk main-queue))
+            (set! main-queue-len (+ main-queue-len 1))))
       (let ((h (ui-current-window-handle)))
         (if (and h (> h 0) (ui-native-available?))
             (ui-window-wake h))))
@@ -33,9 +39,10 @@
         (if (not (null? q))
             (begin
               (set! main-queue '())
+              (set! main-queue-len 0)
               (batch
                 (lambda ()
-                  (for-each (lambda (fn) (fn)) q)))))))
+                  (for-each (lambda (fn) (fn)) (reverse q))))))))
 
     ;; Spawn a virtual thread preserving the caller's SRFI 226 parameterization,
     ;; delivering its return value back to the UI main loop via on-done.

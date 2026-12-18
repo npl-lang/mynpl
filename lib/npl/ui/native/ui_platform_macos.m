@@ -482,6 +482,16 @@ void npl_ui_platform_get_size(NplUiPlatformWindow *win, int *out_w, int *out_h,
     if (out_scale) *out_scale = win->scale;
 }
 
+int npl_ui_platform_is_visible(NplUiPlatformWindow *win)
+{
+    if (!win || !win->window) return 0;
+    @autoreleasepool {
+        if (![win->window isVisible] || [win->window isMiniaturized]) return 0;
+        if (([win->window occlusionState] & NSWindowOcclusionStateVisible) == 0) return 0;
+        return 1;
+    }
+}
+
 void npl_ui_platform_poll_events(NplUiPlatformWindow *win)
 {
     if (win) {
