@@ -386,5 +386,12 @@
                                  ,panel))))))))))
         (node-prop-set! popup-host 'position 'absolute)
         (set! wrapper (mount-vnode `(box (direction column) ,trigger-node ,popup-host)))
+        (node-prop-set! wrapper 'on-key-down
+          (compose-handler (node-prop-ref wrapper 'on-key-down #f)
+                           (lambda (ev)
+                             (if (and (untrack (lambda () (signal-get open-sig)))
+                                      (= (car ev) KEY-ESCAPE))
+                                 (begin (close!) 'stop)
+                                 #f))))
         wrapper))
 ))

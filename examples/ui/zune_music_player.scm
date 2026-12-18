@@ -255,6 +255,7 @@
                      ((string=? v "artist") 'artist)
                      ((string=? v "album") 'album)
                      ((string=? v "nowplaying") 'nowplaying)
+                     ((string=? v "search") 'search)
                      (else 'quickplay))
                dark?)))
       ((and (string=? (car xs) "--theme") (pair? (cdr xs)))

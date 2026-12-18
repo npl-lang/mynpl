@@ -972,13 +972,27 @@
                   (loop (node-parent cur))))
             #f)))
 
+    (define (live-focused sr)
+      (let ((f (scene-root-focused sr)))
+        (if (and f (node-alive? f))
+            f
+            (begin
+              (if f (scene-root-focus! sr #f))
+              #f))))
+
     (define (scene-dispatch-mouse! sr type button mx my mods)
-      (let* ((cap (scene-root-captured sr))
+      (let* ((raw-cap (scene-root-captured sr))
+             (cap (if (and raw-cap (node-alive? raw-cap))
+                      raw-cap
+                      (begin
+                        (if raw-cap (scene-root-capture! sr #f))
+                        #f)))
              (hit (if cap cap (scene-hit-test sr mx my))))
         (cond
           ((= type EVT-MOUSE-MOVE)
            (if (not cap)
-               (let ((prev (scene-root-hovered sr)))
+               (let* ((raw-prev (scene-root-hovered sr))
+                      (prev (if (and raw-prev (node-alive? raw-prev)) raw-prev #f)))
                  (if (not (eq? prev hit))
                      (let ((ancestors
                             (lambda (n)
@@ -1030,18 +1044,18 @@
         (if hit (bubble-event hit 'on-wheel (list dx dy mods)))))
 
     (define (scene-dispatch-key! sr type keycode scancode mods)
-      (let ((foc (scene-root-focused sr)))
+      (let ((foc (live-focused sr)))
         (if foc
             (bubble-event foc
                           (if (= type EVT-KEY-DOWN) 'on-key-down 'on-key-up)
                           (list keycode scancode mods)))))
 
     (define (scene-dispatch-char! sr codepoint mods)
-      (let ((foc (scene-root-focused sr)))
+      (let ((foc (live-focused sr)))
         (if foc (bubble-event foc 'on-char (list codepoint mods)))))
 
     (define (scene-dispatch-ime! sr type text cursor)
-      (let ((foc (scene-root-focused sr)))
+      (let ((foc (live-focused sr)))
         (if foc (bubble-event foc 'on-ime (list type text cursor)))))
 
     (define (collect-focusables node)
@@ -1063,7 +1077,7 @@
           (else (loop (node-parent cur))))))
 
     (define (scene-focus-next! sr reverse?)
-      (let* ((cur (scene-root-focused sr))
+      (let* ((cur (live-focused sr))
              (trap (if cur (find-focus-trap cur) #f))
              (scope (if trap trap (scene-root-node sr)))
              (focs (collect-focusables scope)))

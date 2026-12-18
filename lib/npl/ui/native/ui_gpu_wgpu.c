@@ -325,9 +325,6 @@ int npl_ui_gpu_ensure_atlas(NplUiGpuContext *ctx, uint32_t w, uint32_t h)
     WGPUTextureDescriptor td;
     if (ctx->atlas_tex && ctx->atlas_w == w && ctx->atlas_h == h) return 0;
 
-    if (ctx->img_atlas_bg) wgpuBindGroupRelease(ctx->img_atlas_bg);
-    if (ctx->img_atlas_view) wgpuTextureViewRelease(ctx->img_atlas_view);
-    if (ctx->img_atlas_tex) wgpuTextureRelease(ctx->img_atlas_tex);
     if (ctx->atlas_view) wgpuTextureViewRelease(ctx->atlas_view);
     if (ctx->atlas_tex) wgpuTextureRelease(ctx->atlas_tex);
     if (ctx->glyph_bg) {
@@ -924,8 +921,7 @@ static int wgpu_submit_frame(NplUiGpuContext *ctx, const uint8_t *cmd_bytes,
         wgpuTextureRelease(surf_tex.texture);
         /* Reclaim GPU textures for images destroyed on the CPU side. */
         {
-            static uint32_t reap_tick = 0;
-            if ((++reap_tick & 31u) == 0u) {
+            if ((++ctx->reap_tick & 31u) == 0u) {
                 int32_t img_i;
                 for (img_i = 1; img_i < NPL_UI_MAX_IMAGE_RESOURCES; img_i++) {
                     NplUiImageGpu *is = &ctx->images[img_i];
@@ -943,10 +939,7 @@ static int wgpu_submit_frame(NplUiGpuContext *ctx, const uint8_t *cmd_bytes,
         /* Drive wgpu-core deferred reclamation so DX12/Metal staging belts,
          * command allocators, and released bind groups do not accumulate.
          * Blocking poll every 8th frame guarantees completed GPU work is freed. */
-        {
-            static uint32_t poll_tick = 0;
-            wgpuDevicePoll(ctx->device, ((++poll_tick & 7u) == 0u) ? 1 : 0, NULL);
-        }
+        wgpuDevicePoll(ctx->device, ((++ctx->poll_tick & 7u) == 0u) ? 1 : 0, NULL);
     } else {
         wgpuDevicePoll(ctx->device, 1, NULL);
     }

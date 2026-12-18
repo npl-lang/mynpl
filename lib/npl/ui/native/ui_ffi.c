@@ -380,7 +380,7 @@ NplVal npl_ui_frame_submit(NplVal h_v, NplVal cmd_v, NplVal len_v)
 #ifdef __APPLE__
     {
         void *arp = npl_ui_platform_autorelease_push();
-        npl_ui_text_sync_atlas(slot->gpu, slot->backend, &slot->atlas_version, &slot->atlas_synced_y);
+        npl_ui_text_sync_atlas(slot->gpu, slot->backend, &slot->atlas_version, &slot->atlas_reset_gen, &slot->atlas_synced_y);
         rc = slot->backend->submit_frame(
             slot->gpu, cmd->data, len,
             (float)slot->width / (slot->scale > 0.0f ? slot->scale : 1.0f),
@@ -390,7 +390,7 @@ NplVal npl_ui_frame_submit(NplVal h_v, NplVal cmd_v, NplVal len_v)
         npl_ui_platform_autorelease_pop(arp);
     }
 #else
-    npl_ui_text_sync_atlas(slot->gpu, slot->backend, &slot->atlas_version, &slot->atlas_synced_y);
+    npl_ui_text_sync_atlas(slot->gpu, slot->backend, &slot->atlas_version, &slot->atlas_reset_gen, &slot->atlas_synced_y);
     rc = slot->backend->submit_frame(
         slot->gpu, cmd->data, len,
         (float)slot->width / (slot->scale > 0.0f ? slot->scale : 1.0f),

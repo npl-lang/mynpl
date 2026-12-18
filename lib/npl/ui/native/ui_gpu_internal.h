@@ -162,6 +162,8 @@ struct NplUiGpuContext {
     size_t img_atlas_bg_cap;
     uint32_t img_atlas_owner[NPL_UI_IMG_ATLAS_CAP];
     uint32_t img_atlas_next;
+    uint32_t reap_tick;
+    uint32_t poll_tick;
 
     /* CPU scratch arrays reused across frames (zero per-frame malloc) */
     NplUiQuadInstance *quads;

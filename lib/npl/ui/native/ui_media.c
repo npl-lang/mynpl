@@ -655,6 +655,32 @@ static void winmm_close(WinMmAudioSink *sink)
 }
 #endif
 
+static void audio_apply_eq_and_volume(NplUiAudioPlayer *p, int16_t *pcm_buf,
+                                      int converted, int out_rate)
+{
+    float vol = player_get_volume(p);
+    int s;
+    player_lock(p);
+    if (p->eq.sample_rate != (float)out_rate) {
+        npl_ui_aeq_init(&p->eq, (float)out_rate);
+        npl_ui_aeq_set_gains(&p->eq, p->eq_gains);
+        p->eq_dirty = 0;
+    } else if (p->eq_dirty) {
+        npl_ui_aeq_set_gains(&p->eq, p->eq_gains);
+        p->eq_dirty = 0;
+    }
+    npl_ui_aeq_process_s16(&p->eq, pcm_buf, converted);
+    player_unlock(p);
+    if (vol < 0.999f) {
+        for (s = 0; s < converted * 2; s++) {
+            float v = (float)pcm_buf[s] * vol;
+            if (v > 32767.0f) v = 32767.0f;
+            if (v < -32768.0f) v = -32768.0f;
+            pcm_buf[s] = (int16_t)v;
+        }
+    }
+}
+
 static int audio_interrupt_cb(void *opaque)
 {
     NplUiAudioPlayer *p = (NplUiAudioPlayer *)opaque;
@@ -704,6 +730,7 @@ static void *audio_player_thread(void *arg)
         av_dict_set(&opts, "reconnect_on_http_error", "4xx,5xx", 0);
         av_dict_set(&opts, "reconnect_delay_max", "5", 0);
         av_dict_set(&opts, "multiple_requests", "1", 0);
+        av_dict_set(&opts, "protocol_whitelist", "http,https,tcp,tls,crypto", 0);
     }
 
     fmt = avformat_alloc_context();
@@ -861,6 +888,7 @@ static void *audio_player_thread(void *arg)
                                                     (const uint8_t **)frame->extended_data,
                                                     frame->nb_samples);
                         if (converted > 0) {
+                            audio_apply_eq_and_volume(p, pcm_buf, converted, out_rate);
                             update_spectrum_from_pcm(p, pcm_buf, converted);
 #if defined(__APPLE__)
                             if (mac_aq_ok) mac_aq_write(&mac_aq, pcm_buf, converted, p);
@@ -905,27 +933,7 @@ static void *audio_player_thread(void *arg)
                                             (const uint8_t **)frame->extended_data,
                                             frame->nb_samples);
                 if (converted > 0) {
-                    float vol = player_get_volume(p);
-                    int s;
-                    player_lock(p);
-                    if (p->eq.sample_rate != (float)out_rate) {
-                        npl_ui_aeq_init(&p->eq, (float)out_rate);
-                        npl_ui_aeq_set_gains(&p->eq, p->eq_gains);
-                        p->eq_dirty = 0;
-                    } else if (p->eq_dirty) {
-                        npl_ui_aeq_set_gains(&p->eq, p->eq_gains);
-                        p->eq_dirty = 0;
-                    }
-                    npl_ui_aeq_process_s16(&p->eq, pcm_buf, converted);
-                    player_unlock(p);
-                    if (vol < 0.999f) {
-                        for (s = 0; s < converted * 2; s++) {
-                            float v = (float)pcm_buf[s] * vol;
-                            if (v > 32767.0f) v = 32767.0f;
-                            if (v < -32768.0f) v = -32768.0f;
-                            pcm_buf[s] = (int16_t)v;
-                        }
-                    }
+                    audio_apply_eq_and_volume(p, pcm_buf, converted, out_rate);
                     update_spectrum_from_pcm(p, pcm_buf, converted);
                     player_lock(p);
                     if (frame->pts != AV_NOPTS_VALUE) {
@@ -1111,7 +1119,6 @@ int32_t npl_ui_audio_close(int32_t handle)
     p->stop_req = 1;
     p->playing = 0;
     player_unlock(p);
-    p->in_use = 0;
     if (p->thread_started) {
 #if defined(_WIN32)
         WaitForSingleObject(p->thread, INFINITE);

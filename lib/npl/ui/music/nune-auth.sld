@@ -96,10 +96,14 @@
     (define (apply-login! auth cookie uid nick vip)
       (nune-auth-session-epoch-set! auth (+ (nune-auth-session-epoch auth) 1))
       (ncm-set-cookie! cookie)
-      (save-session! cookie uid nick vip)
-      (signal-set! (nune-auth-user-sig auth) (list uid nick vip))
-      (signal-set! (nune-auth-status-sig auth) "")
-      (signal-set! (nune-auth-open-sig auth) #f))
+      (let ((saved? (save-session! cookie uid nick vip)))
+        (signal-set! (nune-auth-user-sig auth) (list uid nick vip))
+        (if saved?
+            (begin
+              (signal-set! (nune-auth-status-sig auth) "")
+              (signal-set! (nune-auth-open-sig auth) #f))
+            (signal-set! (nune-auth-status-sig auth)
+                         "已登录，但会话文件保存失败（重启后需重新登录）"))))
 
     (define (nune-auth-load-session! auth live?)
       (guard (exn (else #f))
@@ -228,6 +232,7 @@
           ((< (string-length phone) 6)
            (signal-set! (nune-auth-status-sig auth) "请输入有效的手机号"))
           (else
+           (signal-set! (nune-auth-sms-cooldown-sig auth) 1)
            (signal-set! (nune-auth-status-sig auth) "正在发送验证码...")
            (ui-spawn-async
              (lambda ()
@@ -248,7 +253,8 @@
                                          (lambda ()
                                            (signal-set! (nune-auth-sms-cooldown-sig auth) (- sec 1))))
                                        (loop (- sec 1))))))
-                             #f)))))))
+                             #f))
+                         (signal-set! (nune-auth-sms-cooldown-sig auth) 0))))))
              #f)))))
 
     (define (submit-captcha-login! auth)
@@ -356,7 +362,7 @@
               (painter-quad! p 0.0 0.0 w h #xFFFFFFFF 0.0)
               (if qr
                   (let* ((sz (qr-size qr))
-                         (quiet 2)
+                         (quiet 4)
                          (cell (/ w (inexact (+ sz (* quiet 2))))))
                     (let rloop ((r 0))
                       (if (< r sz)

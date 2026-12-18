@@ -342,6 +342,7 @@ typedef struct {
     NplUiGpuContext *gpu;
     const NplUiGpuBackend *backend;
     uint64_t atlas_version;
+    uint64_t atlas_reset_gen;
     uint32_t atlas_synced_y;
     NplUiEventQueue eq;
 } NplUiWindowSlot;
@@ -528,6 +529,7 @@ void npl_ui_text_frame_end(void);
 int npl_ui_text_sync_atlas(NplUiGpuContext *gpu,
                            const NplUiGpuBackend *backend,
                            uint64_t *synced_version,
+                           uint64_t *synced_reset_gen,
                            uint32_t *synced_y);
 
 

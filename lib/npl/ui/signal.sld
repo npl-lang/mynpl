@@ -193,7 +193,12 @@
            (let* ((sched (current-sched))
                   (prev-obs (sched-observer sched)))
              (sched-observer-set! sched comp)
-             (let ((new-val ((comp-thunk comp))))
+             (let ((new-val
+                    (with-exception-handler
+                      (lambda (err)
+                        (sched-observer-set! sched prev-obs)
+                        (raise err))
+                      (comp-thunk comp))))
                (sched-observer-set! sched prev-obs)
                (let ((changed? (or (= (comp-ver comp) 0)
                                    (not ((comp-eq comp) (comp-val comp) new-val)))))
@@ -218,7 +223,11 @@
                     (eff-deps-set! eff '())
                     (eff-state-set! eff 'clean)
                     (sched-observer-set! sched eff)
-                    ((eff-thunk eff))
+                    (with-exception-handler
+                      (lambda (err)
+                        (sched-observer-set! sched prev-obs)
+                        (raise err))
+                      (eff-thunk eff))
                     (sched-observer-set! sched prev-obs))
                   (eff-state-set! eff 'clean))))))
 
@@ -227,18 +236,23 @@
         (if (and (= (sched-batch-depth sched) 0) (not (sched-flushing? sched)))
             (begin
               (sched-flushing-set! sched #t)
-              (let loop ()
-                (let ((queue (sched-pending sched)))
-                  (if (not (null? queue))
-                      (begin
-                        (sched-pending-set! sched '())
-                        (let run-loop ((q (reverse queue)))
-                          (if (pair? q)
-                              (let ((eff (car q)))
-                                (eff-queued-set! eff #f)
-                                (run-effect! eff)
-                                (run-loop (cdr q)))))
-                        (loop)))))
+              (with-exception-handler
+                (lambda (err)
+                  (sched-flushing-set! sched #f)
+                  (raise err))
+                (lambda ()
+                  (let loop ()
+                    (let ((queue (sched-pending sched)))
+                      (if (not (null? queue))
+                          (begin
+                            (sched-pending-set! sched '())
+                            (let run-loop ((q (reverse queue)))
+                              (if (pair? q)
+                                  (let ((eff (car q)))
+                                    (eff-queued-set! eff #f)
+                                    (run-effect! eff)
+                                    (run-loop (cdr q)))))
+                            (loop)))))))
               (sched-flushing-set! sched #f)))))
 
     ;; Public Signal / Computed / Effect API
@@ -330,7 +344,12 @@
       (let* ((sched (current-sched))
              (prev (sched-batch-depth sched)))
         (sched-batch-depth-set! sched (+ prev 1))
-        (let ((res (thunk)))
+        (let ((res
+               (with-exception-handler
+                 (lambda (err)
+                   (sched-batch-depth-set! sched prev)
+                   (raise err))
+                 thunk)))
           (sched-batch-depth-set! sched prev)
           (flush-effects!)
           res)))
@@ -368,7 +387,12 @@
              (sched (current-sched))
              (prev (sched-owner sched)))
         (sched-owner-set! sched own)
-        (let ((res (fn dispose)))
+        (let ((res
+               (with-exception-handler
+                 (lambda (err)
+                   (sched-owner-set! sched prev)
+                   (raise err))
+                 (lambda () (fn dispose)))))
           (sched-owner-set! sched prev)
           res)))
 

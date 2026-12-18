@@ -748,7 +748,7 @@ static void collect_portals(int32_t id, int *count)
     for (i = 0; i < n->child_count; i++) collect_portals(n->children[i], count);
 }
 
-static uint8_t g_glyph_scratch[32u * 2048u];
+#define NPL_UI_GLYPH_SCRATCH_BYTES (32u * 2048u)
 
 static void emit_custom_translated(SceneWriter *w, const uint8_t *bytes,
                                    size_t len, float dx, float dy,
@@ -939,10 +939,10 @@ static void paint_node(int32_t id, float ox, float oy, float inherited,
                 }
             }
         }
-        if (n->custom_len > 0 && n->custom) {
-            emit_custom_translated(w, n->custom, (size_t)n->custom_len,
-                                   x, y, n->sx, n->sy);
-        }
+    }
+    if ((self_vis || !clip) && n->custom_len > 0 && n->custom) {
+        emit_custom_translated(w, n->custom, (size_t)n->custom_len,
+                               x, y, n->sx, n->sy);
     }
 
     if (!clip || (c_x1 > c_x0 && c_y1 > c_y0)) {
@@ -965,8 +965,10 @@ int npl_ui_scene_paint(int32_t root, float r, float g, float b, float scale,
     float vx0, vy0, vx1, vy1;
     int portal_count = 0;
     int i;
+    uint8_t *glyph_scratch;
     rn = scene_node(root);
     if (!rn || !out) return -1;
+    glyph_scratch = (uint8_t *)malloc(NPL_UI_GLYPH_SCRATCH_BYTES);
     if (!(scale > 0.0f)) scale = 1.0f;
     g_last_clear_r = r;
     g_last_clear_g = g;
@@ -984,7 +986,7 @@ int npl_ui_scene_paint(int32_t root, float r, float g, float b, float scale,
     writer_f32(&w, r); writer_f32(&w, g); writer_f32(&w, b);
     writer_f32(&w, 1.0f);
     paint_node(root, 0.0f, 0.0f, 1.0f, scale, vx0, vy0, vx1, vy1,
-               g_glyph_scratch, sizeof(g_glyph_scratch), &w);
+               glyph_scratch, glyph_scratch ? NPL_UI_GLYPH_SCRATCH_BYTES : 0u, &w);
     collect_portals(root, &portal_count);
     for (i = portal_count - 1; i >= 0; i--) {
         /* paint_node skips portal nodes in the normal traversal; the overlay
@@ -995,9 +997,10 @@ int npl_ui_scene_paint(int32_t root, float r, float g, float b, float scale,
         for (k = 0; k < p->child_count; k++) {
             paint_node(p->children[k], p->tx, p->ty, p->opacity, scale,
                        vx0, vy0, vx1, vy1,
-                       g_glyph_scratch, sizeof(g_glyph_scratch), &w);
+                       glyph_scratch, glyph_scratch ? NPL_UI_GLYPH_SCRATCH_BYTES : 0u, &w);
         }
     }
+    free(glyph_scratch);
     return w.failed ? -1 : (int)w.len;
 }
 
@@ -1099,7 +1102,7 @@ void npl_ui_scene_live_resize_cb(void *userdata, int phys_w, int phys_h,
 #ifdef __APPLE__
         void *arp = npl_ui_platform_autorelease_push();
 #endif
-        npl_ui_text_sync_atlas(slot->gpu, slot->backend, &slot->atlas_version, &slot->atlas_synced_y);
+        npl_ui_text_sync_atlas(slot->gpu, slot->backend, &slot->atlas_version, &slot->atlas_reset_gen, &slot->atlas_synced_y);
         slot->backend->submit_frame(slot->gpu, g_live_draw, (size_t)n,
                                     lw, lh, scale);
 #ifdef __APPLE__

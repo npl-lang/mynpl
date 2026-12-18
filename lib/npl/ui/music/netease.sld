@@ -279,7 +279,12 @@
           (let ((data (vec->list-safe (jref json 'data #()))))
             (if (pair? data)
                 (let ((u (jref (car data) 'url #f)))
-                  (if (and (string? u) (> (string-length u) 8)) u #f))
+                  (if (and (string? u)
+                           (or (and (>= (string-length u) 8)
+                                    (string=? (substring u 0 7) "http://"))
+                               (and (>= (string-length u) 9)
+                                    (string=? (substring u 0 8) "https://"))))
+                      u #f))
                 #f))))
 
     ;; Resolve direct MP3/stream URL for a track ID.
@@ -338,12 +343,22 @@
                        (loop (- j 1)) j))))
         (substring s lo hi)))
 
+    (define (lrc-insert-sorted entry sorted)
+      (cond
+        ((null? sorted) (list entry))
+        ((< (car entry) (caar sorted)) (cons entry sorted))
+        (else (cons (car sorted) (lrc-insert-sorted entry (cdr sorted))))))
+
+    (define (lrc-sort entries)
+      (let loop ((xs entries) (acc '()))
+        (if (null? xs) acc (loop (cdr xs) (lrc-insert-sorted (car xs) acc)))))
+
     (define (ncm-parse-lrc lrc-str)
       (if (not (string? lrc-str))
           '()
           (let loop ((lines (split-lines lrc-str)) (acc '()))
             (if (null? lines)
-                (reverse acc)
+                (lrc-sort (reverse acc))
                 (let* ((ln (car lines))
                        (n (string-length ln)))
                   (if (and (>= n 8) (char=? (string-ref ln 0) #\[))

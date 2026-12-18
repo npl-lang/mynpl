@@ -418,8 +418,8 @@
                    (ww (let ((v (vector-ref ws 0))) (if (> v 0.0) v 1180.0)))
                    (wh (let ((v (vector-ref ws 1))) (if (> v 0.0) v 720.0))))
               (portal 0 0 1 1
-                `(box (width 1 height 1 devtools-ignore #t)
-                   ,(canvas ww wh
+                `(box (width 1 height 1 clip #f devtools-ignore #t)
+                   ,(let ((hc (canvas ww wh
                       (lambda (p _w _h)
                         (let* ((id (signal-get active-id-sig))
                                (_rev (signal-get (devtools-rev-sig dt)))
@@ -440,7 +440,9 @@
                                   (painter-quad! p ax ay 2.0 nh #x4A90E2EE 0.0)
                                   (painter-quad! p (+ ax nw -2.0) ay 2.0 nh #x4A90E2EE 0.0)
                                   (painter-quad! p ax ly 210.0 20.0 #x1E1F22EE 3.0)
-                                  (painter-text! p lbl (+ ax 6.0) (+ ly 4.0) 10.5 #x6CB6FFFF 200.0))))))))))))))
+                                  (painter-text! p lbl (+ ax 6.0) (+ ly 4.0) 10.5 #x6CB6FFFF 200.0)))))))))
+                      (node-prop-set! hc 'clip #f)
+                      hc))))))))
 
     ;; 3. Elements Tab (XML Tree + Styles / Animation / State & Events)
     (define (build-elements-tab dt root-getter body-h)
@@ -479,15 +481,22 @@
                        ,(if (> depth 0)
                             `(box (width 1 height 18 flex-shrink 0 bg #x333640CC devtools-ignore #t))
                             `(box (width 1 height 1 flex-shrink 0 devtools-ignore #t)))
-                       ,(if has-kids?
-                            (pressable (lambda (_) (toggle-collapse! dt nid))
-                              (lambda (h _a _f)
-                                `(box (width 16 height 18 flex-shrink 0 direction row align center justify center
-                                       radius 3.0 devtools-ignore #t
-                                       bg ,(lambda () (if (signal-get h) DT-HOVER 0)))
-                                   (text (font-size 11.0 font-family mono weight 700 wrap none color ,DT-MUTED)
-                                         ,(lambda () (if (list-ref (signal-get row-sig) 3) "v" ">"))))))
-                            `(box (width 16 height 18 flex-shrink 0 devtools-ignore #t)))
+                       ,(pressable
+                          (lambda (_)
+                            (if (list-ref (untrack (lambda () (signal-get row-sig))) 2)
+                                (toggle-collapse! dt nid)))
+                          (lambda (h _a _f)
+                            `(box (width 16 height 18 flex-shrink 0 direction row align center justify center
+                                   radius 3.0 devtools-ignore #t
+                                   bg ,(lambda ()
+                                         (if (and (list-ref (signal-get row-sig) 2) (signal-get h))
+                                             DT-HOVER 0)))
+                               (text (font-size 11.0 font-family mono weight 700 wrap none color ,DT-MUTED)
+                                     ,(lambda ()
+                                        (let ((cur (signal-get row-sig)))
+                                          (if (list-ref cur 2)
+                                              (if (list-ref cur 3) "v" ">")
+                                              "")))))))
                        ,(pressable (lambda (_) (signal-set! sel-sig nid))
                           (lambda (h _a _f)
                             `(box (flex 1 height 22 direction row align center gap 5 clip #t

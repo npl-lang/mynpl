@@ -74,6 +74,7 @@ static int32_t macos_translate_keycode(unsigned short kc)
         case 119: return NPL_UI_KEY_END;
         case 116: return NPL_UI_KEY_PAGE_UP;
         case 121: return NPL_UI_KEY_PAGE_DOWN;
+        case 111: return NPL_UI_KEY_F12;
         default: return (int32_t)kc;
     }
 }
@@ -83,7 +84,7 @@ static int macos_is_special_keycode(unsigned short kc)
     switch (kc) {
         case 51: case 48: case 36: case 53: case 49: case 117:
         case 123: case 124: case 126: case 125:
-        case 115: case 119: case 116: case 121:
+        case 115: case 119: case 116: case 121: case 111:
             return 1;
         default:
             return 0;

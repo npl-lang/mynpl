@@ -316,8 +316,10 @@
                     (set-car! pop-disp-box #f)
                     (set-car! pop-sr-box #f)
                     (set-car! pop-h-box #f)
-                    (if d (d))
-                    (if ph (ui-window-destroy ph))))))
+                    (dynamic-wind
+                      (lambda () #f)
+                      (lambda () (if d (d)))
+                      (lambda () (if ph (ui-window-destroy ph))))))))
           (dynamic-wind
             (lambda () #f)
             (lambda ()
@@ -357,17 +359,17 @@
                                  (let ((ph (ui-window-create "NPL DevTools - Inspector" 560 740)))
                                    (if (> ph 0)
                                        (begin
+                                         (set-car! pop-h-box ph)
                                          (ui-window-set-appearance ph 1)
                                          (signal-set! pop-body-h-sig 704.0)
                                          (create-root
                                            (lambda (pdisp)
+                                             (set-car! pop-disp-box pdisp)
                                              (let* ((proot (mount-vnode
                                                              (ui-devtools-panel dt (lambda () (car root-box))
                                                                                 (lambda () (signal-get pop-body-h-sig)))))
                                                     (psr (make-scene-root proot)))
-                                               (set-car! pop-h-box ph)
                                                (set-car! pop-sr-box psr)
-                                               (set-car! pop-disp-box pdisp)
                                                (set-car! pop-dirty #t)))))
                                        ;; Fallback to docked if window creation failed
                                        (signal-set! (devtools-undocked-sig dt) #f)))))
