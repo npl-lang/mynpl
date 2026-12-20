@@ -37,6 +37,8 @@ jobs:
           # precompiling the example's multi-package tool. Compile from source.
           npl --manifest examples/fieldbook/package.meta --locked build fieldbook \
             --no-precompile -o "$RUNNER_TEMP/fieldbook"
+          npl --manifest examples/fieldbook/package.meta --locked build fieldbook-bench \
+            --no-precompile -o "$RUNNER_TEMP/fieldbook-bench"
           for tab in workspace components themes; do
             for mode in light dark; do
               file="$RUNNER_TEMP/fieldbook-$tab-$mode.ppm"

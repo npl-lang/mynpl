@@ -1,6 +1,7 @@
 (define-library (fieldbook showcase)
   (export studio-view studio-tabs studio-themes studio-palette
-          studio-contrast-pairs studio-note-row-height studio-roles)
+          studio-contrast-pairs studio-note-row-height studio-roles studio-document-preview
+          studio-knowledge-blocks studio-wiki-targets)
   (import (scheme base) (scheme char) (scheme cxr) (scheme write)
           (only (npl string) string-contains string-contains-ci string-join)
           (only (npl list) filter)

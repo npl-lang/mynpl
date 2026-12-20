@@ -37,11 +37,22 @@
 
 (define (prose node)
   (let ((out (open-output-string)))
-    (for-each (lambda (part)
-                (display (if (eq? (markdown-kind part) 'image)
-                             (string-append "[Image: " (markdown-text part) "]")
-                             (markdown-text part)) out))
-              (markdown-children node))
+    (define (write-node part)
+      (case (markdown-kind part)
+        ((image) (display "[Image: " out) (write-content part) (display "]" out))
+        ((softbreak hardbreak) (newline out))
+        (else (write-content part))))
+    (define (write-content part)
+      (if (markdown-text part)
+          (display (markdown-text part) out)
+          (let loop ((xs (markdown-children part)))
+            (when (pair? xs)
+              (write-node (car xs))
+              (when (and (pair? (cdr xs))
+                         (memq (markdown-kind (car xs)) '(paragraph list quote item)))
+                (newline out))
+              (loop (cdr xs))))))
+    (write-content node)
     (get-output-string out)))
 
 (define (control id caption selected activate)
@@ -75,15 +86,15 @@
                 (loop (cdr tokens)
                   (cons (if target
                             (control (string-append "link:" destination)
-                              (string-append "Open " (markdown-text part)) never-selected
+                              (string-append "Open " (prose part)) never-selected
                               (lambda (_) (open target)))
                             (label 12 600 'warning
-                                   (string-append "Unavailable link: " (markdown-text part))))
+                                   (string-append "Unavailable link: " (prose part))))
                         out)))
               (loop (cdr tokens) out))))))
 
 (define (list-rows block)
-  (let loop ((items (markdown-children block)) (index 1) (out '()))
+  (let loop ((items (markdown-children block)) (index (attr block 'start 1)) (out '()))
     (if (null? items) (reverse out)
         (let* ((item (car items)) (state (attr item 'task #f))
                (mark (if state

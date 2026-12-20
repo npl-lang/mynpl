@@ -1,6 +1,8 @@
 (import (scheme base) (scheme cxr) (npl test)
         (npl ui) (npl ui automation)
         (only (npl ui scene) node-prop-ref)
+        (only (npl ui native) KEY-RIGHT)
+        (only (mynpl markdown) markdown-parse markdown-blocks)
         (fieldbook showcase))
 
 (define (find-id ui id)
@@ -68,6 +70,53 @@
     (click ui 'toggle-mode)
     (test-assert "dark palette applied in place" (ui-auto-find-text ui "#C4BDFF"))
     (test-assert "theme tab stays active" (ui-auto-find-text ui "Theme library"))))
+
+(test-group "mynpl slider geometry and interaction"
+  (let* ((value (make-signal 50.0))
+         (ui (ui-auto-mount
+               (mount-vnode
+                 (list 'box '(padding (29 41)) (ui-slider value 0.0 100.0 160.0)))
+               300 180))
+         (part (lambda (k) (ui-auto-find ui (lambda (n) (eq? k (node-prop-ref n 'slider-part #f))))))
+         (track (part 'track)) (thumb (part 'thumb)) (fill (part 'fill)))
+    (define (center-x n) (let-values (((x y) (ui-auto-center n))) x))
+    (define (center-y n) (let-values (((x y) (ui-auto-center n))) y))
+    (test-equal "track and thumb share their centerline"
+                (center-y track) (center-y thumb))
+    (test-equal "thumb midpoint aligned with fill endpoint"
+                (+ (car (ui-auto-bounds fill)) (caddr (ui-auto-bounds fill)))
+                (center-x thumb))
+    (let ((bounds (ui-auto-bounds track)))
+      (ui-auto-click-xy! ui (car bounds) (center-y track))
+      (test-equal "left endpoint, nested in an offset parent" 0.0 (signal-peek value))
+      (ui-auto-key! ui KEY-RIGHT)
+      (test-equal "keyboard step preserved" 5.0 (signal-peek value))
+      (ui-auto-click-xy! ui (+ (car bounds) (caddr bounds)) (center-y track))
+      (test-equal "right endpoint" 100.0 (signal-peek value)))))
+
+(test-group "windowed document preview"
+  (test-equal "exported traversal preserves fragments and includes nested links, not embeds"
+              '("A#Heading" "B#^block")
+              (studio-wiki-targets
+                (studio-knowledge-blocks "> [!tip]\n> [[A#Heading|first]]\n>\n> - [[B#^block]] ![[asset.png]]"
+                                         'engine-revision)))
+  (let* ((sample (let loop ((i 1) (out '()))
+                   (if (= i 76) (apply string-append (reverse out))
+                       (loop (+ i 1) (cons (string-append "# Preview " (number->string i) "\n\n") out)))))
+         (blocks (make-signal (markdown-blocks (markdown-parse 'test (string->utf8 sample)))))
+         (ui (ui-auto-mount
+               (list 'box '(width 680 height 580 direction column)
+                     (studio-document-preview blocks (lambda (_) #f))) 680 580)))
+    (test-assert "first page exists" (ui-auto-find-text ui "Preview 1"))
+    (test-assert "next page is not mounted" (not (ui-auto-find-text ui "Preview 37")))
+    (click ui 'preview-next)
+    (test-assert "page number updates" (ui-auto-find-text ui "2 / 3"))
+    (test-assert "next page now mounted" (ui-auto-find-text ui "Preview 37"))
+    (test-assert "first page unmounted" (not (ui-auto-find-text ui "Preview 1")))
+    (click ui 'preview-next)
+    (test-assert "final partial page mounted" (ui-auto-find-text ui "Preview 75"))
+    (click ui 'preview-prev)
+    (test-assert "previous page restored" (ui-auto-find-text ui "Preview 37"))))
 
 (test-end "Fieldbook showcase")
 (finish-tests "Fieldbook showcase")

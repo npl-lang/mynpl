@@ -10,11 +10,27 @@ tests remain, but the main executable now launches the workbench.
 | Layer | Owns |
 |---|---|
 | Markdown subpackage (`pkgs/markdown`) | AST and block byte ranges for the supported Markdown dialect, without UI or GPU dependencies |
+| HTML subpackage (`pkgs/markdown-html`) | Standalone safe-by-default HTML fragments; no UI runtime or Vault resolution |
 | mynpl | Document view, text editor, accessibility semantics, and viewport interactions |
 | Crafactory | Vault storage, YAML, wiki-link and embed resolution, commands, graph indexes, and Canvas persistence |
 
-The Fieldbook reference theme is scoped to an example, not a new default theme
-or public widget API. A consuming app can provide its own theme and resolvers.
+The Fieldbook reference theme is scoped to an example, not a new default
+theme. Crafactory Engine can use the packages independently:
+
+- Import `(mynpl markdown)` for a revision-tagged AST and top-level source
+  ranges. Use `(mynpl markdown html)` for export from that same AST.
+- Import `(fieldbook showcase)` from the example package for
+  `studio-palette`, `studio-themes`, `studio-roles` and
+  `studio-contrast-pairs`. Treat this module as a reference integration,
+  not a production-stability promise for the entire workspace.
+- `(studio-knowledge-blocks text [revision])` parses the Fieldbook profile.
+  `(studio-wiki-targets blocks)` walks the AST and returns ordered raw
+  outgoing wiki targets, including fragments; it does not resolve them.
+  `(studio-document-preview blocks-signal open-target)` returns a native
+  vnode, delegating wiki navigation to the caller.
+- `(npl ui)` provides `ui-slider`, `make-text-buffer` and
+  `ui-text-area`. The slider track, fill and thumb share one centerline
+  at all values, with pointer and keyboard support unchanged.
 
 ## Document contract
 
@@ -102,8 +118,10 @@ semantic token. The contrast suite checks 12 role pairs for each palette.
   Fieldbook inventory rather than every widget in mynpl.
 - **Not covered:** On-disk persistence, a Vault index, section jumping via wiki
   fragments, generalized asset rendering, language-aware code editing, drag/edit
-  Canvas, and an interactive graph. The preview parses in memory on edit and
-  renders a subset of the AST; it is not the final document widget.
+  Canvas, and an interactive graph. Preview and inspector share the same
+  in-memory parse for the active note. The preview renders a subset of the
+  AST and mounts at most 36 top-level blocks per page; it is not continuous
+  viewport virtualization, and one large block can still be expensive.
 
 ### Running and verifying
 
@@ -112,12 +130,14 @@ From the mynpl root with native dependencies installed (see the README):
 ```sh
 npl --manifest examples/fieldbook/package.meta --locked test
 npl --manifest examples/fieldbook/package.meta --locked build fieldbook --no-precompile -o /tmp/fieldbook
+npl --manifest examples/fieldbook/package.meta --locked build fieldbook-bench --no-precompile -o /tmp/fieldbook-bench
 /tmp/fieldbook
 for tab in workspace components themes; do
   for mode in light dark; do
     /tmp/fieldbook --headless "$mode" "$tab" "/tmp/fieldbook-$tab-$mode.ppm"
   done
 done
+/tmp/fieldbook-bench preview 512000
 ```
 
 Provide mynpl's native library and the shared NPL runtime as for other examples.

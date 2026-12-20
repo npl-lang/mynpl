@@ -7,5 +7,5 @@
     ((fieldbook theme) "theme.sld")
     ((fieldbook reader) "reader.sld")
     ((fieldbook showcase) "showcase.sld"))
-  (tools (fieldbook "main.scm"))
+  (tools (fieldbook "main.scm") (fieldbook-bench "bench.scm"))
   (tests "tests/reader_test.scm" "tests/showcase_test.scm"))
