@@ -1,0 +1,27 @@
+name: Markdown subpackage
+
+on:
+  push:
+    branches: [master]
+    paths: ["pkgs/markdown/**", ".github/workflows/markdown.yml"]
+  pull_request:
+    paths: ["pkgs/markdown/**", ".github/workflows/markdown.yml"]
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: npl-lang/setup-npl@v1
+      - name: Install cmark-gfm development libraries
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends \
+            pkg-config libcmark-gfm-dev libcmark-gfm-extensions-dev
+      - name: Test without wgpu or a display
+        env:
+          NPL_GC_VERIFY: "1"
+        run: |
+          npl --manifest pkgs/markdown/package.meta --locked test
+          npl --manifest pkgs/markdown/package.meta --locked --no-precompile run \
+            "$PWD/pkgs/markdown/tests/markdown_test.scm"
