@@ -45,3 +45,5 @@ and [cmark-gfm 0.29.0.gfm.13 extensions](https://raw.githubusercontent.com/githu
 It compares exact HTML, except the upstream `<IGNORE>` fixture, which
 checks that parsing/rendering does not fail. `markdown-bench` times UTF-8
 bytes to AST and a separate AST-to-HTML pass for 100 and 500 KiB samples.
+Pass `--long-line` to measure a single line of wide characters at the
+same byte sizes instead of the mixed Markdown sample.
