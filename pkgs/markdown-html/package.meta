@@ -1,0 +1,10 @@
+(package
+  (schema-version 3)
+  (name mynpl-markdown-html)
+  (version "0.1.0")
+  (dependencies (path "../markdown"))
+  (libraries ((mynpl markdown html) "lib/mynpl/markdown/html.sld"))
+  (tools (markdown-html "tools/markdown-html.scm")
+         (markdown-conformance "tools/conformance.scm")
+         (markdown-bench "tools/bench.scm"))
+  (tests "tests/html_test.scm"))
