@@ -4,6 +4,10 @@
 (define studio-themes '("Graphite" "Parchment" "Indigo"))
 (define studio-note-row-height 24)
 (define chrome-height 103)
+(define index-width 242)
+(define details-width 249)
+(define (narrow-workspace?)
+  (< (vector-ref (signal-get window-size-signal) 0) 1100))
 (define (body-height)
   (max 1 (- (vector-ref (signal-get window-size-signal) 1) chrome-height)))
 (define studio-roles
@@ -56,13 +60,31 @@
   (node-prop-set! node 'studio-id id)
   node)
 
-(define (action id caption height style selected run)
+(define (action id caption height style selected run . motion)
   (let ((control
           (pressable run
             (lambda (over held focused)
+              (define face
+                (txt 12 600 (case style ((primary) 'accent-text) ((danger) 'danger)
+                                 (else 'text)) caption))
+              (define (animated-face)
+                (let ((node (identify (mount-vnode face) (list 'face id)))
+                      (previous 0.0))
+                  (create-effect
+                    (lambda ()
+                      (let* ((enabled? (signal-get (car motion)))
+                             (target (if (and enabled? (signal-get held)) 1.0 0.0)))
+                        (unless (= target previous)
+                          (set! previous target)
+                          (motion-target! node `((translate-y ,target))
+                            (if enabled? '(tween 0.11 0.2 0.0 0.2 1.0)
+                                '(tween 0.001 0.0 0.0 1.0 1.0)))))))
+                  node))
               `(box (height ,height flex-shrink 0 direction row align center
                      padding (0 8) radius 5 border-width 1.5
                      border-color ,(lambda () (cond ((signal-get focused) (theme-token 'focus-ring))
+                                                     ((and (eq? style 'primary) (signal-get held))
+                                                      (theme-token 'accent-text))
                                                      ((eq? style 'outline) (theme-token 'border))
                                                      (else 0)))
                      bg ,(lambda () (cond ((eq? style 'primary) (theme-token 'accent))
@@ -70,8 +92,16 @@
                                            ((or (signal-get over) (signal-get held))
                                             (theme-token 'surface-hover))
                                            (else 0))))
-                 ,(txt 12 600 (case style ((primary) 'accent-text) ((danger) 'danger)
-                                  (else 'text)) caption))))))
+                 ,(if (pair? motion) (animated-face) face))))))
+    (when (pair? motion)
+      ;; Pointer-up is dispatched to the release target. Reset the feedback
+      ;; when leaving, without changing pressable's activation or hit box.
+      (let ((hover (node-prop-ref control 'on-hover-change #f))
+            (release (node-prop-ref control 'on-mouse-up #f)))
+        (node-prop-set! control 'on-hover-change
+          (lambda (inside?)
+            (hover inside?)
+            (unless inside? (release #f))))))
     (node-prop-set! control 'studio-id id)
     control))
 (define (off) #f)
@@ -296,11 +326,15 @@
               (loop (cdr xs) (cdr pts)))))))))
 
 (define (workspace selected query buffers mode group pinned open)
+  (define compact-details? (make-signal #f))
+  (define (details-visible?)
+    (or (not (narrow-workspace?)) (signal-get compact-details?)))
   (define selected-blocks
     (make-computed
       (lambda () (studio-knowledge-blocks (text-buffer-text (note-buffer (signal-get selected) buffers))))))
   (define (center-width)
-    (max 120 (- (vector-ref (signal-get window-size-signal) 0) 242 249 2)))
+    (max 120 (- (vector-ref (signal-get window-size-signal) 0)
+                index-width 1 (if (details-visible?) (+ details-width 1) 0))))
   (define (pane-width)
     (if (string=? "Split" (signal-get mode)) (/ (- (center-width) 1) 2) (center-width)))
   (define (is-pinned? note) (member (car note) (signal-get pinned)))
@@ -321,6 +355,17 @@
                                         (note-title n)))
               studio-note-row-height 'ghost
               (lambda () (eq? n (signal-get selected))) (lambda (_) (open n)))))
+  (define (note-index)
+    (let ((view (scroll 'notes
+                  (list (ui-for matches car note-row)
+                        (ui-show (lambda () (null? (matches)))
+                          (lambda () `(box (padding 8) ,(txt 12 500 'text-muted "No matching notes"))))))))
+      (create-effect
+        (lambda ()
+          (text-buffer-text query)
+          (signal-get group)
+          (node-scroll-set! view 0.0 0.0)))
+      view))
   (define (open-link target)
     (let loop ((rest notes))
       (when (pair? rest)
@@ -338,7 +383,12 @@
              ,@(map (lambda (v)
                       (action v v 23 'ghost (lambda () (string=? v (signal-get mode)))
                               (lambda (_) (signal-set! mode v))))
-                    '("Split" "Source" "Preview")))
+                    '("Split" "Source" "Preview"))
+             ,(ui-show narrow-workspace?
+                (lambda ()
+                  (action 'details "Details" 23 'outline details-visible?
+                          (lambda (_) (signal-set! compact-details?
+                                        (not (signal-peek compact-details?))))))))
            ,(rule)
            (box (flex 1 min-height 0 direction row)
              ,(ui-show (lambda () (not (string=? "Preview" (signal-get mode))))
@@ -362,7 +412,7 @@
             (filter (lambda (n) (and (not (eq? n note))
                                  (member (note-title n) targets string-ci=?))) notes)))))
     (define (links) (signal-get resolved))
-    `(box (width 249 flex-shrink 0 direction column padding 8 gap 6 bg ,(tone 'surface-alt))
+    `(box (direction column padding 8 gap 6 bg ,(tone 'surface-alt))
        ,(label "NOTE DETAILS")
        ,(block-card "PROPERTIES"
           (list (txt 12 600 'text (note-title note))
@@ -384,14 +434,15 @@
        ,(block-card "LOCAL LINK MAP"
           (list (ui-for (lambda () (list (map note-title (links)))) (lambda (x) x)
                   (lambda (s) (graph-view 207 155 (note-title note) (signal-peek s))))))
-       ,(block-card "SESSION" (list (txt 12 400 'text-muted "Edits stay in memory. Sample files are not changed.")))))
+       ,(block-card "SESSION" (list (txt 12 400 'text-muted "Drafts stay in memory.")))))
   `(box (height ,body-height direction row)
-     (box (width 242 flex-shrink 0 direction column gap 4 padding 7 bg ,(tone 'surface-alt))
+     (box (width ,index-width flex-shrink 0 direction column gap 4 padding 7 bg ,(tone 'surface-alt))
        (box (height 25 flex-shrink 0 direction row align center)
          ,(label "VAULT INDEX") ,(gap)
          ,(mono 11 'text-muted (lambda () (number->string (length (matches))))))
-       ,(identify (ui-text-input query "Search titles and notes" #t) 'search)
-       (box (direction row gap 3)
+       (box (height 36 flex-shrink 0)
+         ,(identify (ui-text-input query "Search titles and notes" #t) 'search))
+       (box (height 23 flex-shrink 0 direction row gap 3)
          ,@(map (lambda (g)
                   (action g g 23 'ghost (lambda () (string=? g (signal-get group)))
                           (lambda (_) (signal-set! group g))))
@@ -400,35 +451,38 @@
           (lambda () (string=? "Pinned" (signal-get group)))
           (lambda (_) (signal-set! group "Pinned")))
        ,(rule)
-       ,(scroll 'notes
-         (list (ui-for matches car note-row)
-               (ui-show (lambda () (null? (matches)))
-                 (lambda () `(box (padding 8) ,(txt 12 500 'text-muted "No matching notes")))))))
+       ,(note-index))
      (box (width 1 flex-shrink 0 bg ,(tone 'border)))
      (box (width ,center-width flex-shrink 0 min-width 0 direction column)
        ,(ui-for (lambda () (list (signal-get selected))) car
           (lambda (s) (center (signal-peek s)))))
-     (box (width 1 flex-shrink 0 bg ,(tone 'border)))
-     (box (width 249 flex-shrink 0 direction column)
-       ,(ui-for (lambda () (list (signal-get selected))) car
-          (lambda (s) (side (signal-peek s)))))))
+     ,(ui-show details-visible?
+        (lambda ()
+          `(box (width ,(+ details-width 1) flex-shrink 0 direction row bg ,(tone 'surface-alt))
+             ,(rule-vertical)
+             ,(ui-for (lambda () (list (signal-get selected))) car
+                (lambda (s) (scroll 'inspector (list (side (signal-peek s)))))))))))
+
+(define (rule-vertical)
+  `(box (width 1 flex-shrink 0 bg ,(tone 'border))))
 
 (define (row . children)
   `(box (direction row align center gap 6 flex-shrink 0) ,@children))
 (define (column . children)
   `(box (flex 1 flex-basis 0 min-width 0 direction column gap 7) ,@children))
 
-(define (component-catalog)
+(define (component-catalog motion?)
   (let ((checked (make-signal #t)) (switched (make-signal #f))
         (slider (make-signal 45.0)) (sort (make-signal "Recently opened"))
         (feedback (make-signal "Ready")) (menu? (make-signal #f))
         (field (make-text-buffer "")) (multi (make-text-buffer "Draft note\nType here to try the editor.")))
     (define (example id caption style)
-      (action id caption 28 style off (lambda (_) (signal-set! feedback caption))))
-    `(box (flex 1 min-height 0 direction column padding 12 gap 8)
+      (apply action id caption 28 style off (lambda (_) (signal-set! feedback caption))
+             (if (eq? style 'primary) (list motion?) '())))
+    `(box (flex-shrink 0 direction column padding 12 gap 8)
        ,(row (txt 20 700 'text "Component inventory") (gap)
              (chip "INTERACTIVE SPECIMENS" 'accent))
-       (box (flex 1 min-height 0 direction row gap 8 align start)
+       (box (direction row gap 8 align start)
          ,(column
             (block-card "01  ACTIONS & NAVIGATION"
               (list (row (example 'primary "Create" 'primary) (example 'outline "Pin" 'outline)
@@ -474,7 +528,7 @@
             (block-card "07  CANVAS & LOCAL GRAPH"
               (list (graph-view 254 163)
                     (row (chip "Selected node" 'accent) (chip "Related edge" 'text-muted))
-                    (txt 12 400 'text-muted "Graph specimen; edges are illustrative, not a vault index.")))
+                    (txt 12 400 'text-muted "Example links, not a vault index.")))
             (block-card "08  PROPERTIES & TAGS"
               (list (row (label "Collection") (gap) (chip "Research" 'accent))
                     (row (label "Status") (gap) (chip "In progress" 'warning))
@@ -485,7 +539,7 @@
                     (row (action 'normal "Default" 26 'outline off noop)
                          (action 'selected "Selected" 26 'ghost (lambda () #t) noop)
                          (chip "READ ONLY" 'text-muted))
-                    (txt 12 400 'text-muted "Selection uses a tinted fill; focus uses a separate accent border."))))))))
+                    (txt 12 400 'text-muted "Tint shows selection. A ring shows focus."))))))))
 
 (define (rgba-hex value)
   (let ((digits "0123456789ABCDEF"))
@@ -499,7 +553,7 @@
            radius 3 bg ,value))))
 
 (define (theme-gallery preset dark? choose)
-  `(box (flex 1 min-height 0 direction column padding 12 gap 8)
+  `(box (flex-shrink 0 direction column padding 12 gap 8)
      ,(row (txt 20 700 'text "Theme library") (gap) (chip "3 PRESETS · 6 PALETTES" 'accent))
      (box (direction row gap 8)
        ,@(map (lambda (name)
@@ -515,7 +569,7 @@
                          26 'outline (lambda () (string=? name (signal-get preset)))
                          (lambda (_) (choose name (signal-peek dark?))))))))
          studio-themes))
-     (box (flex 1 direction row gap 8 align start)
+     (box (direction row gap 8 align start)
        ,(column
          (block-card "SEMANTIC PALETTE · ACTIVE"
            (map (lambda (r)
@@ -548,11 +602,11 @@
                  (row (chip "WARNING" 'warning) (txt 12 500 'text "Needs review"))
                  (row (chip "DANGER" 'danger) (txt 12 500 'text "Invalid or destructive"))
                  (rule)
-                 (txt 12 400 'text-muted "Role tokens follow shadcn’s semantic pairing; layouts and native interactions are Fieldbook’s own.")))
+                 (txt 12 400 'text-muted "Semantic colors, native controls.")))
          (block-card "PREVIEW CONTRACT"
-           (list (txt 12 400 'text "No glass or elevation required. Layout uses dividers, tint, and small radii.")
-                 (txt 12 400 'text "24 px index rows leave more room for scanning without compressing the editor.")
-                 (txt 12 400 'text-muted "Mode and theme selection keep the active tab.")))))))
+           (list (txt 12 400 'text "Dividers, tint, and small radii.")
+                 (txt 12 400 'text "24 px rows keep the index compact.")
+                 (txt 12 400 'text-muted "Theme changes keep the active tab.")))))))
 
 (define (studio-view initial-tab initial-theme initial-dark?)
   (lambda ()
@@ -560,7 +614,8 @@
           (dark? (make-signal initial-dark?)) (selected (make-signal (car notes)))
           (buffers (map (lambda (note) (cons (car note) (make-text-buffer (note-seed note)))) notes))
           (query (make-text-buffer "")) (mode (make-signal "Split"))
-          (group (make-signal "All")) (pinned (make-signal '())))
+          (group (make-signal "All")) (pinned (make-signal '()))
+          (motion? (make-signal #t)))
       (define (choose name dark)
         (signal-set! preset name)
         (signal-set! dark? dark)
@@ -574,8 +629,12 @@
            ,(txt 17 700 'text "Fieldbook")
            ,(label "/  KNOWLEDGE WORKSPACE") ,(gap)
            ,(chip (lambda () (signal-get preset)) 'text-muted)
+           ,(action 'toggle-motion
+                    (lambda () (if (signal-get motion?) "Motion on" "Motion off"))
+                    26 'outline off (lambda (_) (signal-set! motion? (not (signal-peek motion?)))))
            ,(action 'toggle-mode (lambda () (if (signal-get dark?) "Light mode" "Dark mode"))
-                    26 'outline off (lambda (_) (choose (signal-peek preset) (not (signal-peek dark?))))))
+                    26 'outline off (lambda (_) (choose (signal-peek preset) (not (signal-peek dark?))))
+                    motion?))
          ,(rule)
          (box (height 32 flex-shrink 0 direction row align center padding (0 8) gap 5
                bg ,(tone 'surface-alt))
@@ -589,9 +648,10 @@
          (box (flex 1 min-height 0 direction column)
            ,(ui-show (lambda () (string=? "workspace" (signal-get tab)))
               (lambda () (workspace selected query buffers mode group pinned open)))
-           ,(ui-show (lambda () (string=? "components" (signal-get tab))) component-catalog)
+           ,(ui-show (lambda () (string=? "components" (signal-get tab)))
+              (lambda () (scroll 'catalog (list (component-catalog motion?)))))
            ,(ui-show (lambda () (string=? "themes" (signal-get tab)))
-              (lambda () (theme-gallery preset dark? choose))))
+              (lambda () (scroll 'theme-gallery (list (theme-gallery preset dark? choose))))))
          ,(rule)
          (box (height 24 flex-shrink 0 padding (0 9) direction row align center gap 8 bg ,(tone 'surface-alt))
            ,(mono 11 'text-muted "LOCAL DEMO") ,(label "NO FILE WRITES") ,(gap)

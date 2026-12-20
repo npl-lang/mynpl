@@ -88,6 +88,10 @@ preview in the expanding center, and note properties plus resolved outgoing
 links on the right (249 px). The 1,440 × 880 capture shows 24 sample notes, at
 24 px per row. Rows and controls stay denser than document prose. Source, split,
 and preview modes let the user give either writing or reading more space.
+Below 1,100 px, the Details button opens the inspector on demand so the
+editor and preview get the space by default. Search and filters keep their
+height while the note list scrolls. Components and Themes scroll independently
+of the top navigation and bottom status bar in shorter windows.
 
 | Token | Values |
 |---|---|
@@ -116,12 +120,22 @@ semantic token. The contrast suite checks 12 role pairs for each palette.
   editor, checkbox/switch/slider/select, Markdown blocks, alerts, Canvas
   and graph specimen, properties, and focus/selection states. This is the
   Fieldbook inventory rather than every widget in mynpl.
+- **Motion:** The theme toggle and the primary action specimen move the label
+  down at most 1 px on pointer press, using a 110 ms tween. Release and pointer
+  exit restore it. Bounds and focus never move. The header's session-only Motion
+  toggle disables the tween; keyboard actions are immediate. Search, editor,
+  slider, pane switches, and document preview do not animate.
 - **Not covered:** On-disk persistence, a Vault index, section jumping via wiki
   fragments, generalized asset rendering, language-aware code editing, drag/edit
   Canvas, and an interactive graph. Preview and inspector share the same
   in-memory parse for the active note. The preview renders a subset of the
   AST and mounts at most 36 top-level blocks per page; it is not continuous
   viewport virtualization, and one large block can still be expensive.
+- **Editor review note:** At 1024 px in Split, the built-in text area's
+  soft-wrapped source can clip the last visual row. The underlying draft and
+  live preview are unaffected; Source mode gives the text area the full
+  center width. A production editor needs wrap-aware layout, gutter, and caret
+  hit-testing rather than a showcase-only correction.
 
 ### Running and verifying
 
@@ -141,7 +155,9 @@ done
 ```
 
 Provide mynpl's native library and the shared NPL runtime as for other examples.
-An optional final argument selects `Graphite`, `Parchment`, or `Indigo`.
+Optional trailing arguments select a preset and dimensions, for example
+`--headless dark workspace /tmp/compact.ppm Graphite 1024 700`.
+The compact review checks all three tabs in both light and dark.
 The source build flag works around duplicate `scheme/base` detection in the
 current master SDK’s tool precompiler. The Fieldbook workflow runs the example
 on NPL master separately from the root suite on the repository's pinned SDK.
@@ -174,3 +190,28 @@ The older, less complete parser took 0.52 s and 2.65 s; parsing is now the
 first-visible-preview bottleneck. These are isolated first-frame numbers,
 not typing latency, whole-document rendering throughput, memory usage, or
 Crafactory Engine startup benchmarks.
+
+### Parser fast-path follow-up
+
+The pure-NPL parser rejects non-table delimiter lines before splitting cells,
+only checks inline syntax at its opening character, and detects the raw
+reference-definition marker while scanning line endings. On the repeated
+mixed Markdown corpus above, five sequential runs per size gave these
+paired medians (prior complete parser vs. fast paths):
+
+| UTF-8 input | Before | After |
+|---|---:|---:|
+| 100 KiB | 0.98 s | 0.67 s |
+| 500 KiB | 4.92 s | 3.37 s |
+
+These are parser times, not revised preview or editor timings. Use the
+`markdown-bench` target in `pkgs/markdown-html`; `--long-line` selects
+a separate wide-character stress case. Keep block context and inline
+delimiter resolution separate. Consider the standard-library
+[PEG](https://github.com/kimmywork/npl/blob/35605186e20cc482c6f7a49da8118943f8e22cd4/lib/npl/parse/peg.sld)
+for isolated syntax with ordered alternatives, and
+[LALR(1)](https://github.com/kimmywork/npl/blob/35605186e20cc482c6f7a49da8118943f8e22cd4/lib/npl/parse/lalr.sld)
+for well-tokenized grammars that benefit from precedence rules. Neither
+replaces Markdown's indentation state, delimiter flanking, or reference
+resolution. Interactive large-file editing still needs an async or incremental
+host integration rather than synchronous whole-document parsing per key.

@@ -6,5 +6,6 @@
           (only (npl string) string-contains string-contains-ci string-join)
           (only (npl list) filter)
           (npl ui) (mynpl markdown)
-          (only (npl ui scene) node-prop-set! node-rect-h node-scroll-y node-scroll-set!))
+          (only (npl ui anim) motion-target!)
+          (only (npl ui scene) node-prop-ref node-prop-set! node-rect-h node-scroll-y node-scroll-set!))
   (include "showcase.scm"))
