@@ -1,8 +1,9 @@
 # RFC: Fieldbook document workspace
 
-Status: proposed. The accompanying native example opens two real Markdown
-fixtures using the pure-NPL subpackage. It is a read-only reference, not a
-general-purpose document widget, editor or Vault integration.
+Status: proposed. The native Fieldbook showcase demonstrates the design system
+and a workflow for finding, writing, and connecting sample notes. It is not a
+production editor or Vault integration. The independent reader fixture and its
+tests remain, but the main executable now launches the workbench.
 
 ## Ownership
 
@@ -10,7 +11,7 @@ general-purpose document widget, editor or Vault integration.
 |---|---|
 | Markdown subpackage (`pkgs/markdown`) | AST and block byte ranges for the supported Markdown dialect, without UI or GPU dependencies |
 | mynpl | Document view, text editor, accessibility semantics, and viewport interactions |
-| Crafactory | Vault storage, YAML, wiki links, embeds, commands, graph data, and Canvas persistence |
+| Crafactory | Vault storage, YAML, wiki-link and embed resolution, commands, graph indexes, and Canvas persistence |
 
 The Fieldbook reference theme is scoped to an example, not a new default theme
 or public widget API. A consuming app can provide its own theme and resolvers.
@@ -56,30 +57,71 @@ Design reference: [GFM specification](https://github.github.com/gfm/) and
 [WCAG 2.2](https://www.w3.org/TR/WCAG22/). Contrast checks are not a claim of
 platform accessibility conformance.
 
-## Native reader
+## Native showcase
 
-![Fieldbook rendering the Markdown sample in its light theme](images/fieldbook-light.png)
+| Page | Light | Dark |
+|---|---|---|
+| Workspace | [Native capture](images/fieldbook-workspace-light.png) | [Native capture](images/fieldbook-workspace-dark.png) |
+| Components | [Native capture](images/fieldbook-components-light.png) | [Native capture](images/fieldbook-components-dark.png) |
+| Themes & tokens | [Native capture](images/fieldbook-themes-light.png) | [Native capture](images/fieldbook-themes-dark.png) |
 
-![Fieldbook rendering the Markdown sample in its dark theme](images/fieldbook-dark.png)
+### Layout and tokens
+
+The workspace puts navigation on the left (242 logical px), source and
+preview in the expanding center, and note properties plus resolved outgoing
+links on the right (249 px). The 1,440 × 880 capture shows 24 sample notes, at
+24 px per row. Rows and controls stay denser than document prose. Source, split,
+and preview modes let the user give either writing or reading more space.
+
+| Token | Values |
+|---|---|
+| Shell / tabs / status | 44 / 32 / 24 px |
+| Index row / compact controls | 24 / 22–28 px |
+| Spacing / outer gutter | 2, 4, 6, 8, 12, 16, 24 / 12 px |
+| Type scale | 11 metadata, 12 controls, 13 body, 16 section, 23 document title |
+| Control / panel radii | 5 / 7–8 px |
+| Divider / focus | 1 / 1.5 px |
+
+Graphite is the neutral default, Parchment uses warm rails and amber accents,
+and Indigo uses a cool tinted rail and violet accent. Each has a light and dark
+palette. Like [shadcn’s semantic theming](https://ui.shadcn.com/docs/theming),
+the system pairs semantic foreground and background colors, not specific
+component hues. It does not import shadcn components, CSS, or a browser runtime.
+The Themes & tokens page shows swatches for all six palettes and every active
+semantic token. The contrast suite checks 12 role pairs for each palette.
+
+### Behavior and limits
+
+- **Workspace:** Case-insensitive title and body search, collection and pinned
+  filters, in-memory drafts, source/preview toggles, keyboard-focusable controls,
+  live Obsidian callouts and wiki-note navigation. The inspector lists resolved
+  outgoing links and draws a fixed-position local view of up to four of them.
+- **Components:** Actions, navigation, status chips, search/results/empty state,
+  editor, checkbox/switch/slider/select, Markdown blocks, alerts, Canvas
+  and graph specimen, properties, and focus/selection states. This is the
+  Fieldbook inventory rather than every widget in mynpl.
+- **Not covered:** On-disk persistence, a Vault index, section jumping via wiki
+  fragments, generalized asset rendering, language-aware code editing, drag/edit
+  Canvas, and an interactive graph. The preview parses in memory on edit and
+  renders a subset of the AST; it is not the final document widget.
+
+### Running and verifying
 
 From the mynpl root with native dependencies installed (see the README):
 
 ```sh
 npl --manifest examples/fieldbook/package.meta --locked test
-npl --manifest examples/fieldbook/package.meta --locked build fieldbook -o /tmp/fieldbook
+npl --manifest examples/fieldbook/package.meta --locked build fieldbook --no-precompile -o /tmp/fieldbook
 /tmp/fieldbook
-/tmp/fieldbook --headless light /tmp/fieldbook-light.ppm
-/tmp/fieldbook --headless dark /tmp/fieldbook-dark.ppm
+for tab in workspace components themes; do
+  for mode in light dark; do
+    /tmp/fieldbook --headless "$mode" "$tab" "/tmp/fieldbook-$tab-$mode.ppm"
+  done
+done
 ```
 
-Run the binary from the repository root or the example directory, with mynpl's
-native library and shared NPL runtime available as for other examples. Tab moves
-between controls, Enter or Space activates them, and the outline jumps to a
-heading. The tests read the fixtures and also supply independent Markdown bytes
-to verify that the render tree does not contain hardcoded note content.
-
-Headings, prose, lists, task states, quotes, tables, and code blocks render from
-the AST. For this reference, links are separate controls and only the two known
-notes can open. Unknown destinations and image labels are shown without fetching
-anything. Inline styling beyond block-level presentation, document selection,
-editing, and generalized link/image resolution are outside this example.
+Provide mynpl's native library and the shared NPL runtime as for other examples.
+An optional final argument selects `Graphite`, `Parchment`, or `Indigo`.
+The source build flag works around duplicate `scheme/base` detection in the
+current master SDK’s tool precompiler. The Fieldbook workflow runs the example
+on NPL master separately from the root suite on the repository's pinned SDK.

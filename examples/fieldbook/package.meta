@@ -5,6 +5,7 @@
   (dependencies (path "../..") (path "../../pkgs/markdown"))
   (libraries
     ((fieldbook theme) "theme.sld")
-    ((fieldbook reader) "reader.sld"))
+    ((fieldbook reader) "reader.sld")
+    ((fieldbook showcase) "showcase.sld"))
   (tools (fieldbook "main.scm"))
-  (tests "tests/reader_test.scm"))
+  (tests "tests/reader_test.scm" "tests/showcase_test.scm"))

@@ -1,0 +1,46 @@
+name: Fieldbook native showcase
+
+on:
+  push:
+    branches: [master]
+  pull_request:
+
+jobs:
+  showcase:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - name: Install Linux UI and Vulkan dependencies
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends \
+            libx11-dev libfreetype-dev libfontconfig-dev pkg-config \
+            mesa-vulkan-drivers libvulkan-dev unzip fonts-noto-cjk \
+            libavcodec-dev libavformat-dev libavutil-dev libswscale-dev libswresample-dev libasound2-dev
+      - uses: npl-lang/setup-npl@v1
+        id: sdk
+        with:
+          version: master
+      - name: Fetch wgpu-native
+        run: ./tools/fetch_wgpu_native.sh
+      - name: Test, build and render all six views
+        env:
+          NPL_NATIVE_LINK: shared
+          NPL_TOOLCHAIN: ${{ steps.sdk.outputs.toolchain-path }}
+        run: |
+          export NPL_NATIVE_PATH="$PWD/lib/npl/native"
+          export LD_LIBRARY_PATH="$NPL_TOOLCHAIN/lib/npl${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
+          export XDG_RUNTIME_DIR="$RUNNER_TEMP/xdg"
+          mkdir -m 700 "$XDG_RUNTIME_DIR"
+          npl --manifest examples/fieldbook/package.meta --locked test
+          # Current NPL master can mis-detect duplicate scheme/base inputs when
+          # precompiling the example's multi-package tool. Compile from source.
+          npl --manifest examples/fieldbook/package.meta --locked build fieldbook \
+            --no-precompile -o "$RUNNER_TEMP/fieldbook"
+          for tab in workspace components themes; do
+            for mode in light dark; do
+              file="$RUNNER_TEMP/fieldbook-$tab-$mode.ppm"
+              "$RUNNER_TEMP/fieldbook" --headless "$mode" "$tab" "$file"
+              test "$(wc -c < "$file")" -gt 3800000
+            done
+          done

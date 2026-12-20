@@ -44,17 +44,6 @@ jobs:
           cmake -S . -B build -G Ninja -DNPL_PREFIX="$RUNNER_TEMP/npl-sdk"
           cmake --build build
 
-      - name: Test and build the Fieldbook example
-        env:
-          NPL_NATIVE_LINK: shared
-        run: |
-          npl --manifest examples/fieldbook/package.meta --locked test
-          npl --manifest examples/fieldbook/package.meta --locked build fieldbook -o "$RUNNER_TEMP/fieldbook"
-          export NPL_NATIVE_PATH="$PWD/lib/npl/native"
-          export LD_LIBRARY_PATH="$RUNNER_TEMP/npl-sdk/lib/npl${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
-          "$RUNNER_TEMP/fieldbook" --headless light "$RUNNER_TEMP/fieldbook-light.ppm"
-          "$RUNNER_TEMP/fieldbook" --headless dark "$RUNNER_TEMP/fieldbook-dark.ppm"
-
       - name: Run tests
         env:
           NPL_NATIVE_LINK: shared
