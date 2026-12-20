@@ -22,37 +22,47 @@ Nodes expose their kind, optional literal text, ordered children and symbol-keye
 attribute alist. `markdown-byte-range` returns a zero-based half-open pair
 `(start . end)` for a complete top-level block, or `#f` on inline and child
 nodes. Block ranges exclude trailing line terminators, include internal ones,
-and refer to original bytes, including CRLF. They are for navigation and
+and refer to original bytes, including CRLF. Synthetic footnote sections
+also have no range. Ranges are for navigation and
 diagnostics, not permission to rewrite a document or an inline entity.
+
+Headings, paragraphs, strong/emphasis/strike, and formatted links and
+images have inline children. A plain link or image may have a literal label
+instead. Quotes and list items contain blocks; a list carries its start
+number and loose/tight state. Preserve the structural children rather than
+assuming every node has text. GFM footnotes append a synthetic `footnotes`
+section with definitions ordered by first reference.
 
 ## Profiles
 
 ```scheme
-(markdown-parse 'draft (string->utf8 source) '())               ; base Markdown subset
+(markdown-parse 'draft (string->utf8 source) '())               ; CommonMark profile
 (markdown-parse 'draft (string->utf8 source))                   ; defaults to '(gfm)
 (markdown-parse 'draft (string->utf8 source) '(gfm obsidian))   ; Fieldbook
 ```
 
-- Base: ATX and Setext headings, thematic breaks, paragraphs, blockquotes,
-  lists with simple indented continuation/nesting, backtick and tilde fences,
-  matching code span runs, basic emphasis/strong, direct and reference
-  links/images with title, simple URI autolinks, and a subset of entities.
-- `gfm`: Pipe tables with outer delimiters, task items and strikethrough.
+- Base: headings, thematic breaks, paragraphs and line breaks, nested
+  blockquotes and lists, fenced and indented code, code spans, recursive
+  emphasis, direct and reference links/images, angle-bracket autolinks,
+  numeric references and the [WHATWG named entity table](https://html.spec.whatwg.org/entities.json).
+- `gfm`: Pipe tables, task items, single- and double-tilde strikethrough,
+  extended URL/email autolinks, and cmark-gfm-style footnotes. Definitions
+  are currently top-level; references inside footnote bodies are not expanded.
 - `obsidian`: Callouts (`> [!type]` with optional title and optional `+` or
   `-`), nested callouts with quoted bodies, `[[target|label]]`,
   `![[target|label]]` and `==highlight==`. A callout has `type`, `title`
   and `fold` attributes; the latter is `fixed`, `open` or `closed`.
   Targets preserve heading/block fragments as data for the caller.
 
-The base syntax is informed by [CommonMark 0.31.2](https://spec.commonmark.org/0.31.2/);
-the extensions follow subsets of [GFM](https://github.github.com/gfm/) and
-[Obsidian callouts](https://help.obsidian.md/callouts). This is not a
-conformance claim. Gaps include full delimiter-stack emphasis, lazy and
-loose container rules, indented code blocks, the complete HTML entity
-table, bare GFM autolinks, footnotes, and Obsidian block ID resolution.
-Inline formatting is not recursive, nested node ranges are unavailable,
-and matching uses bounded lookahead and bounded container recursion.
+The [HTML package](../markdown-html/) tests the published
+[CommonMark 0.31.2 examples](https://spec.commonmark.org/0.31.2/spec.json)
+and the upstream [cmark-gfm extension tests](https://raw.githubusercontent.com/github/cmark-gfm/0.29.0.gfm.13/test/extensions.txt).
+Passing these examples does not establish support for all inputs. Lookahead
+and recursion are bounded (e.g. 64 nested block containers), and source
+ranges are unavailable for nested syntax. The knowledge profile is not
+an Obsidian emulator: no block-ID resolution, transclusion, or Vault access.
 
-HTML is literal text. Destinations and embeds are data only: this library
+Raw HTML is marked as inert `html-block` or `html-inline` AST data.
+Destinations and embeds are data only: this library
 does not touch the filesystem, follow links, fetch images, or evaluate code.
 It does not render or incrementally reparse documents.
