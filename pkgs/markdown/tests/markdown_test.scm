@@ -180,7 +180,19 @@
          (bs (profile (string-append prefix "\n\n# 尾部\n") '())))
     (test-equal '(paragraph heading) (kinds bs))
     (test-equal '(0 . 102400) (markdown-byte-range (car bs)))
-    (test-equal '(102402 . 102410) (markdown-byte-range (cadr bs)))))
+    (test-equal '(102402 . 102410) (markdown-byte-range (cadr bs))))
+  (let* ((body (make-string 32768 #\中))
+         (src (string-append body " [later]\r\n\r\n[later]: /found"))
+         (p (car (profile src '(gfm obsidian))))
+         (nodes (children p)))
+    (test-equal (string-append body " ") (markdown-text (car nodes)))
+    (test-equal "/found" (attr (cadr nodes) 'destination))
+    (test-equal '(0 . 98312) (markdown-byte-range p))))
+
+(test-group "table delimiter fast rejection"
+  (test-equal '(paragraph) (kinds (profile "A | B\nordinary | paragraph" '(gfm))))
+  (test-equal '(paragraph) (kinds (profile "A | B\n:--- | invalid" '(gfm))))
+  (test-equal '(table) (kinds (profile "A\\|1 | B\n  :--- | ---:" '(gfm)))))
 
 (test-end "mynpl markdown")
 (finish-tests "mynpl markdown")
