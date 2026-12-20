@@ -145,3 +145,32 @@ An optional final argument selects `Graphite`, `Parchment`, or `Indigo`.
 The source build flag works around duplicate `scheme/base` detection in the
 current master SDK’s tool precompiler. The Fieldbook workflow runs the example
 on NPL master separately from the root suite on the repository's pinned SDK.
+
+### Large-document baseline
+
+Medians from a Linux Intel Xeon 2.90 GHz sandbox with Mesa llvmpipe Vulkan,
+using 1440 × 880 offscreen frames. Input was 102,400 or 512,000 UTF-8 bytes
+of repeated bilingual Markdown with headings, emphasis, links, lists, tables
+and callouts (1,805 or 9,045 top-level blocks). The single-line editor case
+used ASCII without newlines. Parser/export ran five times; native cases ran
+three times in separate processes, sequentially.
+
+| Stage | 100 KiB | 500 KiB |
+|---|---:|---:|
+| Markdown bytes → AST | 0.94 s | 4.88 s |
+| AST → HTML fragment | 43 ms | 245 ms |
+| AST → first native preview frame (first 36 blocks) | 0.50 s | 0.51 s |
+| Markdown bytes → first native preview frame (same run) | 1.47 s | 5.33 s |
+| Multiline text → editor first frame, including UTF-8 decode | 0.47 s | 0.50 s |
+| Single-line text → editor first frame, including UTF-8 decode | 0.53 s | 0.66 s |
+
+Empty native frame: 0.47 s. Frames include UI setup, layout, drawing and GPU
+readback; they exclude disk I/O. Baseline on the same host and input, before
+pagination and bounded gutter painting: full preview mount took 21.10 s
+after parsing at 100 KiB and no 500 KiB attempt completed within the
+45-second window; multiline editor first frame took 2.50 s and 11.84 s,
+respectively, before decode. Baseline timings are indicative, not a threshold.
+The older, less complete parser took 0.52 s and 2.65 s; parsing is now the
+first-visible-preview bottleneck. These are isolated first-frame numbers,
+not typing latency, whole-document rendering throughput, memory usage, or
+Crafactory Engine startup benchmarks.

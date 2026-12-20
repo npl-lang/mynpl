@@ -15,6 +15,22 @@
     (display label) (display " ") (display (* 1000.0 (/ (- b a) (jiffies-per-second))))
     (newline) (flush-output-port) result))
 
+(define (check-content-frame rgba w h)
+  ;; Check below the navigation bar, after the timing is printed. A mostly
+  ;; empty frame caused by a clipped viewport must not count as a fast render.
+  (unless (= (bytevector-length rgba) (* w h 4))
+    (error "unexpected headless frame size"))
+  (let* ((a (* w 4 50))
+         (r (bytevector-u8-ref rgba a))
+         (g (bytevector-u8-ref rgba (+ a 1)))
+         (b (bytevector-u8-ref rgba (+ a 2))))
+    (let scan ((i (+ a 4)))
+      (cond ((= i (bytevector-length rgba)) (error "no content pixels below navigation"))
+            ((and (= r (bytevector-u8-ref rgba i)) (= g (bytevector-u8-ref rgba (+ i 1)))
+                  (= b (bytevector-u8-ref rgba (+ i 2))))
+             (scan (+ i 4)))
+            (else #t)))))
+
 (let ((args (cdr (command-line))))
   (unless (and (= (length args) 2)
                (member (car args) '("preview" "editor" "single-line" "empty"))
@@ -29,9 +45,10 @@
                    (timed "parse-ms" (lambda () (markdown-parse 'bench bytes '(gfm obsidian)))))))
     (signal-set! window-size-signal (vector w h))
     (set-theme! (studio-palette "Graphite" #f))
-    (timed "first-frame-ms"
-      (lambda () (ui-run-headless-frame w h
-        (lambda ()
-          (cond (text (ui-text-area (make-text-buffer text) "" 820 #t #t))
-                (doc (studio-document-preview (make-signal (markdown-blocks doc)) (lambda (_) #f)))
-                (else (mount-vnode '(box (flex 1)))))))))))
+    (let ((rgba (timed "first-frame-ms"
+                  (lambda () (ui-run-headless-frame w h
+                    (lambda ()
+                      (cond (text (ui-text-area (make-text-buffer text) "" 820 #t #t))
+                            (doc (studio-document-preview (make-signal (markdown-blocks doc)) (lambda (_) #f)))
+                            (else (mount-vnode '(box (flex 1)))))))))))
+      (when doc (check-content-frame rgba w h)))))

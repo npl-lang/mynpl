@@ -108,6 +108,9 @@
                (list 'box '(width 680 height 580 direction column)
                      (studio-document-preview blocks (lambda (_) #f))) 680 580)))
     (test-assert "first page exists" (ui-auto-find-text ui "Preview 1"))
+    (test-assert "first heading is laid out below the pager and inside the viewport"
+      (let ((bounds (ui-auto-bounds (ui-auto-find-text ui "Preview 1"))))
+        (and (>= (cadr bounds) 27) (< (cadr bounds) 580) (> (cadddr bounds) 0))))
     (test-assert "next page is not mounted" (not (ui-auto-find-text ui "Preview 37")))
     (click ui 'preview-next)
     (test-assert "page number updates" (ui-auto-find-text ui "2 / 3"))
