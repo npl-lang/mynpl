@@ -167,6 +167,14 @@
   (test-equal "undefined note remains literal" '("[^missing]")
               (texts (children (car (profile "[^missing]" '(gfm)))))))
 
+(test-group "reference definition contexts"
+  (let* ((bs (profile "[in-list] [in-quote] [in-html]\n\n- item\n\n  [in-list]: /list\n\n> [in-quote]: /quote\n\n<custom>\n[in-html]: /do-not-resolve\n\n" '()))
+         (p (children (car bs))))
+    (test-equal '(paragraph list quote html-block) (kinds bs))
+    (test-equal "/list" (attr (car p) 'destination))
+    (test-equal "/quote" (attr (list-ref p 2) 'destination))
+    (test-equal " [in-html]" (markdown-text (list-ref p 3)))))
+
 (test-group "large document preserves exact tail location"
   (let* ((prefix (make-string 102400 #\a))
          (bs (profile (string-append prefix "\n\n# 尾部\n") '())))

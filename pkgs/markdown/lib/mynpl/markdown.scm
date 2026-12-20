@@ -38,6 +38,7 @@
 (define references (make-parameter #f))
 (define footnotes (make-parameter #f))
 (define collecting-footnotes? (make-parameter #t))
+(define collect-definitions? (make-parameter #f))
 (define (extension? option) (memq option (extensions)))
 
 (define (source-lines bytes)
@@ -262,6 +263,9 @@
             (else (reduce (next b)))))))
 
 (define (inlines text)
+  (if (collect-definitions?) '() (parse-inlines text)))
+
+(define (parse-inlines text)
   (let ((n (string-length text)) (plain (open-output-string)) (delimiters? #f)
         (extended-links? (and (extension? 'gfm) (bare-links?)))
         (email? (and (extension? 'gfm) (bare-links?) (string-contains text "@"))))
@@ -622,44 +626,9 @@
                               => (lambda (s) (scan (cdr more) (cons (line s 0 0) (append pending out)) '())))
                              (else (cons (cons key (reverse out)) more))))))))))
 
-(define (reference-table lines)
-  (let ((table (make-hash-table string=?)))
-    (define (add! definition)
-      (when (and definition (not (hash-table-contains? table (car definition))))
-        (hash-table-set! table (car definition) (cdr definition))))
-    (let scan ((rest lines) (marker #f) (width 0) (boundary? #t))
-      (if (null? rest) table
-          (let* ((raw (line-text (car rest))) (s (trim raw)) (fence (fence-size raw))
-                 (type (and (not marker) (html-block-type raw boundary?)))
-                 (quoted-body (and (not marker) (quote-body raw))))
-            (cond (marker
-                   (if (and fence (>= (run-length s marker) width)
-                            (string=? "" (trim (suffix s (run-length s marker)))))
-                       (scan (cdr rest) #f 0 #t) (scan (cdr rest) marker width #f)))
-                  (fence (scan (cdr rest) (string-ref s 0) fence #f))
-                  (type
-                   (let skip ((more rest))
-                     (cond ((null? more) table)
-                           ((and (eq? type 'blank) (blank? (line-text (car more))))
-                            (scan (cdr more) #f 0 #t))
-                           ((and (string? type) (string-contains-ci (line-text (car more)) type))
-                            (scan (cdr more) #f 0 #t))
-                           (else (skip (cdr more))))))
-                  (quoted-body
-                   (when boundary?
-                     (let unwrap ((s quoted-body))
-                       (let ((deeper (quote-body s))) (if deeper (unwrap deeper) (add! (link-definition s))))))
-                   (scan (cdr rest) #f 0 (blank? quoted-body)))
-                  ((and boundary? (footnote-at rest))
-                   => (lambda (f)
-                        (let ((label (caar f)))
-                          (unless (hash-table-contains? (footnotes) label)
-                            (hash-table-set! (footnotes) label (cdar f))))
-                        (scan (cdr f) #f 0 #t)))
-                  ((and boundary? (definition-at rest))
-                   => (lambda (d) (add! (car d)) (scan (cdr d) #f 0 #t)))
-                  (else (scan (cdr rest) #f 0
-                               (or (blank? raw) (heading-level raw) (thematic? raw))))))))))
+(define (register-definition! table entry)
+  (when (and (collect-definitions?) (not (hash-table-contains? table (car entry))))
+    (hash-table-set! table (car entry) (cdr entry))))
 
 (define (quote-body text)
   (let ((i (scan-while text 0 (lambda (c) (char=? c #\space)))))
@@ -943,8 +912,9 @@
                      (else (add 'code-block (join (reverse body) "\n") '()
                                 (list (cons 'info "") (cons 'has-lines #t)) last more)))))
             ((and (= (nesting) 0) (collecting-footnotes?) (footnote-at rest))
-             => (lambda (d) (loop (cdr d) out)))
-            ((definition-at rest) => (lambda (d) (loop (cdr d) out)))
+             => (lambda (d) (register-definition! (footnotes) (car d)) (loop (cdr d) out)))
+            ((definition-at rest)
+             => (lambda (d) (register-definition! (references) (car d)) (loop (cdr d) out)))
             (html-type
              (let scan ((more rest) (body '()) (last first))
                (if (or (null? more) (and (eq? html-type 'blank) (blank? (line-text (car more)))))
@@ -1070,7 +1040,12 @@
       (error "Markdown extensions must be a list of gfm and/or obsidian"))
     (let ((lines (source-lines utf8)))
       (parameterize ((extensions spec) (nesting 0)
+                     (references (make-hash-table string=?))
                      (footnotes (and (memq 'gfm spec) (make-hash-table string=?))))
-        (parameterize ((references (reference-table lines)))
-          (let ((blocks (parse-blocks lines)))
-            (document revision (if (footnotes) (append-footnotes blocks) blocks))))))))
+        ;; Use the same block grammar for definition discovery and rendering,
+        ;; so an HTML/code block cannot accidentally introduce a definition.
+        ;; No definition can exist without a ]: on one of the source lines.
+        (unless (all? (lambda (l) (not (string-contains (line-text l) "]:"))) lines)
+          (parameterize ((collect-definitions? #t)) (parse-blocks lines)))
+        (let ((blocks (parse-blocks lines)))
+          (document revision (if (footnotes) (append-footnotes blocks) blocks)))))))
