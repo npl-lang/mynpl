@@ -1,0 +1,11 @@
+(package
+  (schema-version 3)
+  (name mynpl-fieldbook-example)
+  (version "0.1.0")
+  (dependencies (path "../..") (path "../../pkgs/markdown"))
+  (libraries
+    ((fieldbook theme) "theme.sld")
+    ((fieldbook reader) "reader.sld")
+    ((fieldbook showcase) "showcase.sld"))
+  (tools (fieldbook "main.scm") (fieldbook-bench "bench.scm"))
+  (tests "tests/reader_test.scm" "tests/showcase_test.scm"))

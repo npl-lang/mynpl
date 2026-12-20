@@ -176,12 +176,14 @@
                    (caret-col (untrack (lambda () (theme-token 'accent #x3B82F6FF))))
                    (text-col (untrack (lambda () (theme-token 'text))))
                    (muted-col (untrack (lambda () (theme-token 'text-muted))))
-                   (lines (text-buffer-lines text-buf)))
-              (let-values (((ln col) (text-buffer-cursor-line-col text-buf)))
+                   (lines (and focused? (text-buffer-lines text-buf)))
+                   (visible-rows (max 0 (exact (ceiling (/ (- h pad-t) lh))))))
+              (let-values (((ln col) (if focused? (text-buffer-cursor-line-col text-buf)
+                                         (values -1 0))))
                 ;; Mono line-number gutter, visible when show-gutter? is enabled.
                 (if show-gutter?
-                    (let loop ((i 0))
-                      (if (< i (length lines))
+                    (let loop ((i 0) (at 0) (len (string-length txt)))
+                      (if (< i visible-rows)
                           (let* ((num (number->string (+ i 1)))
                                  (gx (max 6.0 (- pad-l 10.0
                                                  (* 6.6 (string-length num))))))
@@ -189,7 +191,12 @@
                                         11.0 400
                                         (if (and focused? (= i ln)) text-col muted-col)
                                         (- pad-l 8.0) 0 1)
-                            (loop (+ i 1))))))
+                            (when (< (+ i 1) visible-rows)
+                              (let next-line ((j at))
+                                (when (< j len)
+                                  (if (char=? (string-ref txt j) #\newline)
+                                      (loop (+ i 1) (+ j 1) len)
+                                      (next-line (+ j 1))))))))))
                 (if focused?
                     (begin
                       ;; Current-line wash.
@@ -203,10 +210,9 @@
                       (if (not (= cur anc))
                           (let ((sel-start (min cur anc))
                                 (sel-end (max cur anc)))
-                            (let loop ((i 0))
-                              (if (< i (length lines))
-                                  (let* ((line (list-ref lines i))
-                                         (ls (text-buffer-line-start text-buf i))
+                            (let loop ((i 0) (remaining lines) (ls 0))
+                              (if (and (< i visible-rows) (pair? remaining) (< ls sel-end))
+                                  (let* ((line (car remaining))
                                          (le (+ ls (string-length line)))
                                          (a (max ls sel-start))
                                          (b (min le sel-end)))
@@ -215,10 +221,9 @@
                                                (x2 (+ x pad-l (text-x-for-col line (- b ls) fs 400 fam))))
                                           (draw-quad! dl x1 (+ y pad-t (* i lh))
                                                       (max 2.0 (- x2 x1)) lh sel-col 2.0)))
-                                    (loop (+ i 1)))))))
-                      (let* ((line-text (if (< ln (length lines))
-                                            (list-ref lines ln)
-                                            ""))
+                                    (loop (+ i 1) (cdr remaining) (+ le 1)))))))
+                      (when (< ln visible-rows)
+                        (let* ((line-text (list-ref lines ln))
                              (cx (+ x pad-l (text-x-for-col line-text col fs 400 fam)))
                              (cy (+ y pad-t (* ln lh))))
                         (draw-quad! dl cx cy 2.0 lh caret-col 1.0)
@@ -226,7 +231,7 @@
                           (if (and wh (> wh 0) (ui-native-available?))
                               (ui-window-set-ime-rect wh (exact (floor cx))
                                                       (exact (floor cy)) 2
-                                                      (exact (floor lh))))))))))))
+                                                      (exact (floor lh)))))))))))))
         (node-prop-set! node 'cursor 'text)
         (node-prop-set! node 'on-focus (lambda (_) (signal-set! focused #t)))
         (node-prop-set! node 'on-blur (lambda (_) (signal-set! focused #f)))
@@ -367,34 +372,40 @@
         track))
 
     (define (ui-slider value-sig min-v max-v . opt-width)
-      (let* ((w (if (null? opt-width) 200.0 (inexact (car opt-width))))
+      (let* ((radius 7.0)
+             (w (max (* radius 2.0) (if (null? opt-width) 200.0 (inexact (car opt-width)))))
+             (travel (- w (* radius 2.0)))
              (ratio (make-computed
                       (lambda ()
                         (let ((v (signal-get value-sig)))
                           (max 0.0 (min 1.0 (/ (- v min-v) (max 0.0001 (- max-v min-v)))))))))
              (node #f))
         (define (update-from-x! mx)
-          (let* ((rel (max 0.0 (min 1.0 (/ (- mx (node-rect-x node)) (max 1.0 (node-rect-w node))))))
-                 (nv (+ min-v (* rel (- max-v min-v)))))
-            (signal-set! value-sig nv)))
+          (let-values (((x _y) (node-absolute-xy node)))
+            (let* ((rel (max 0.0 (min 1.0 (/ (- mx x radius) (max 1.0 travel)))))
+                   (nv (+ min-v (* rel (- max-v min-v)))))
+              (signal-set! value-sig nv))))
         (set! node
           (draggable
             (lambda (sx _sy) (update-from-x! sx))
             (lambda (_dx _dy mx _my) (update-from-x! mx))
             #f
             (lambda (dragging)
-              `(box (width ,w height 24 justify center focusable #t)
-                 (box (height 6 radius 3.0 direction row align center
-                       bg ,(lambda () (theme-token 'surface-hover)))
-                   (box (width ,(lambda () (* w (signal-get ratio)))
-                         height 6 radius 3.0
-                         bg ,(lambda () (theme-token 'accent))))
-                   (box (width 14 height 14 radius 7.0
-                         bg ,(lambda () (if (signal-get dragging)
-                                            (theme-token 'accent-hover)
-                                            #xFFFFFFFF))
-                         border-width 2.0
-                         border-color ,(lambda () (theme-token 'accent)))))))))
+              `(box (width ,w height 24 flex-shrink 0 focusable #t)
+                 (box (slider-part track position absolute x ,radius y 9.0
+                       width ,travel height 6 radius 3.0
+                       bg ,(lambda () (theme-token 'surface-hover))))
+                 (box (slider-part fill position absolute x ,radius y 9.0
+                       width ,(lambda () (* travel (signal-get ratio))) height 6 radius 3.0
+                       bg ,(lambda () (theme-token 'accent))))
+                 (box (slider-part thumb position absolute
+                       x ,(lambda () (* travel (signal-get ratio))) y 5.0
+                       width 14 height 14 radius ,radius
+                       bg ,(lambda () (if (signal-get dragging)
+                                          (theme-token 'accent-hover)
+                                          (theme-token 'surface)))
+                       border-width 2.0
+                       border-color ,(lambda () (theme-token 'accent))))))))
         (node-prop-set! node 'on-key-down
           (lambda (ev)
             (let* ((kc (car ev))
