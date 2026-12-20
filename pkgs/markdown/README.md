@@ -16,7 +16,9 @@ and import `(mynpl markdown)`.
 ## Data model
 
 `(markdown-parse revision utf8-bytevector [extensions])` rejects malformed UTF-8 and
-inputs over 4 MiB. It neither mutates nor retains the input. The document
+inputs over 4 MiB. In the GFM profile it also rejects documents that would
+produce more than 65,536 table cells in total, including header cells and
+empty cells inserted to pad short rows. It neither mutates nor retains the input. The document
 exposes the caller's opaque `markdown-revision` and ordered `markdown-blocks`.
 Nodes expose their kind, optional literal text, ordered children and symbol-keyed
 attribute alist. `markdown-byte-range` returns a zero-based half-open pair

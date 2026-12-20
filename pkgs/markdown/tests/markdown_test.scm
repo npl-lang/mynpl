@@ -194,5 +194,83 @@
   (test-equal '(paragraph) (kinds (profile "A | B\n:--- | invalid" '(gfm))))
   (test-equal '(table) (kinds (profile "A\\|1 | B\n  :--- | ---:" '(gfm)))))
 
+(define (repeat s count)
+  (let ((p (open-output-string)))
+    (do ((i 0 (+ i 1))) ((= i count) (get-output-string p))
+      (write-string s p))))
+
+(test-group "long inline runs and repeated suffix lookahead"
+  (define (paragraph-inlines s) (children (car (profile s '(gfm)))))
+  (define (literal? s) (equal? (texts (paragraph-inlines s)) (list s)))
+  (let* ((space (make-string 32768 #\space))
+         (angles (make-string 32768 #\<))
+         (prefix (string-append "a " angles))
+         (uri (string-append "https://example.test/" (make-string 4096 #\x))))
+    (test-assert "ordinary whitespace remains literal" (literal? (string-append "a" space "b")))
+    (test-equal "spaces preceding newline still form hardbreak"
+                '(text hardbreak text) (kinds (paragraph-inlines (string-append "a" space "\nb"))))
+    (test-equal "mixed spaces and tab keep their prior newline semantics"
+                '("a\nb") (texts (paragraph-inlines "a \t  \nb")))
+    (test-assert "unclosed angle openers stay literal" (literal? prefix))
+    (let ((link (cadr (paragraph-inlines (string-append prefix "<" uri ">")))))
+      (test-equal 'link (markdown-kind link))
+      (test-equal "long valid angle autolink is not capped" uri (attr link 'destination))))
+  (for-each
+    (lambda (p)
+      (let ((s (string-append "a " (repeat (car p) 2048) "tail")))
+        (test-assert "unterminated raw openers stay literal" (literal? s))
+        (test-equal "valid long raw node stays intact" '(text html-inline)
+                    (kinds (paragraph-inlines (string-append s (cdr p)))))))
+    '(("<!--" . "-->") ("<?" . "?>") ("<![CDATA[" . "]]>") ("<!NAME " . ">")))
+  (let ((src (let ((p (open-output-string)))
+               (write-string "a" p)
+               (do ((i 1 (+ i 1))) ((> i 256) (get-output-string p))
+                 (write-string " " p)
+                 (write-string (make-string i (integer->char 96)) p)))))
+    (test-assert "nonmatching widths remain exact literal text"
+      (let ((p (open-output-string)))
+        (for-each (lambda (n) (write-string (markdown-text n) p)) (paragraph-inlines src))
+        (equal? src (get-output-string p)))))
+  (let* ((tick (make-string 1 (integer->char 96)))
+         (dbl (string-append tick tick))
+         (nodes (paragraph-inlines
+                  (string-append "a \\" dbl "one" tick " b " dbl "two " tick " three" dbl))))
+    (test-equal "escaped first tick can leave a shorter opener" '(text code text code) (kinds nodes))
+    (test-equal (list (string-append "a " tick) "one" " b " (string-append "two " tick " three"))
+                (texts nodes)))
+  (let* ((close (make-string 32768 #\)))
+         (nodes (paragraph-inlines (string-append "see https://example.test/a(b)" close "!?"))))
+    (test-equal '(text link text) (kinds nodes))
+    (test-equal "balanced closing parenthesis is kept" "https://example.test/a(b)" (attr (cadr nodes) 'destination))
+    (test-assert "all stripped suffix bytes remain text"
+                 (string=? (string-append close "!?") (markdown-text (list-ref nodes 2))))))
+
+(test-group "lazy list lines and thematic breaks at the end of tables"
+  (let* ((item (car (children (car (profile "- foo\n===\n" '())))))
+         (body (children item)))
+    (test-equal '(paragraph) (kinds body))
+    (test-equal '("foo\n===") (texts (children (car body)))))
+  (let* ((item (car (children (car (profile "- foo\n  ===\n" '()))))))
+    (test-equal '(heading) (kinds (children item))))
+  (let* ((blocks (profile "A | B\n- | -\nshort\n  ***\n" '(gfm)))
+         (body (cadr (children (car blocks)))))
+    (test-equal '(table thematic-break) (kinds blocks))
+    (test-equal "short rows remain padded" '(cell cell) (kinds (children body)))
+    (test-equal '() (children (cadr (children body))))))
+
+(test-group "table node budget"
+  (let* ((header (string-append "|" (repeat "h|" 256) "\n|" (repeat "-|" 256) "\n"))
+         (one (string-append header (repeat "x\n" 127)))
+         (two (string-append one "\n" one "\n[future]: /link\n")))
+    (test-equal "exact document-wide budget succeeds even with definition discovery"
+                '(table table) (kinds (profile two '(gfm))))
+    (test-assert "a later table cannot reset the document-wide budget"
+      (guard (e (else (and (error-object? e)
+                            (string=? (error-object-message e) "Markdown table cell limit exceeded"))))
+        (profile (string-append two "\n" header) '(gfm))
+        #f))
+    (test-equal "the budget resets on the next parse" '(table)
+                (kinds (profile header '(gfm))))))
+
 (test-end "mynpl markdown")
 (finish-tests "mynpl markdown")
