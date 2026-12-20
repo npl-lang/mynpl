@@ -29,6 +29,11 @@ jobs:
           cmake -S . -B build -G Ninja -DNPL_PREFIX="${{ steps.setup-npl.outputs.toolchain-path }}"
           cmake --build build
 
+      - name: Check Fieldbook reference theme
+        env:
+          NPL_NATIVE_LINK: shared
+        run: npl --locked --no-precompile run examples/ui/fieldbook_preview.scm --check
+
       - name: Run tests
         env:
           NPL_NATIVE_LINK: shared
