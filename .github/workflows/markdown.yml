@@ -1,0 +1,19 @@
+name: Markdown subpackage
+
+on:
+  push:
+    branches: [master]
+    paths: ["pkgs/markdown/**", ".github/workflows/markdown.yml"]
+  pull_request:
+    paths: ["pkgs/markdown/**", ".github/workflows/markdown.yml"]
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: npl-lang/setup-npl@v1
+      - name: Test and build the pure NPL package
+        run: |
+          npl --manifest pkgs/markdown/package.meta --locked test
+          npl --manifest pkgs/markdown/package.meta --locked build

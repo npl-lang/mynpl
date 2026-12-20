@@ -1,0 +1,7 @@
+(package
+  (schema-version 3)
+  (name mynpl-markdown)
+  (version "0.1.0")
+  (libraries
+    ((mynpl markdown) "lib/mynpl/markdown.sld"))
+  (tests "tests/markdown_test.scm"))
