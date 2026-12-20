@@ -1,50 +1,42 @@
 # mynpl Markdown
 
-An opt-in schema-3 subpackage for parsing UTF-8 Markdown into a structural
-preorder node stream. The root UI package does not depend on it. It does not
-open files, run HTML, fetch links or images, serialize Markdown, or depend on
-the renderer.
-
-## Linux development
-
-Install the NPL SDK plus CMake, pkg-config, and the cmark-gfm development
-libraries. On Ubuntu install `libcmark-gfm-dev` and
-`libcmark-gfm-extensions-dev`. Build against the shared NPL runtime.
+`(mynpl markdown)` is an opt-in NPL library. Parsing runs entirely in NPL
+with no C, parser library, UI, or GPU dependency. The root package does
+not import it.
 
 ```sh
 npl --manifest pkgs/markdown/package.meta --locked test
-npl --manifest pkgs/markdown/package.meta --locked --no-precompile run \
-  "$PWD/pkgs/markdown/tests/markdown_test.scm"
+npl --manifest pkgs/markdown/package.meta --locked build
 ```
 
-In another local package, use a relative `(path ".../mynpl/pkgs/markdown")`
-dependency in `package.meta`, resolve its lockfile, and import
-`(mynpl markdown)`. No attempt is made to implicitly fetch this optional
-system dependency. Other platforms are not part of this package's initial CI.
+In another schema-3 package, add a relative dependency such as
+`(dependencies (path "../mynpl/pkgs/markdown"))`, resolve its lockfile,
+and import `(mynpl markdown)`.
 
-## API and source positions
+## Data model
 
-`(markdown-parse revision utf8-bytevector)` returns a document whose
-`markdown-revision` echoes the supplied identifier. The caller retains the
-unmodified bytes and should not mutate the bytevector during parsing.
-`markdown-nodes` returns the document node and descendants in preorder.
-Node kinds and depths describe ancestry; node accessors give text, link/image
-destination or title, fence information, heading level, or task state
-(`checked`, `unchecked`, or `#f`). Unset fields return `#f` where the
-backend did not supply a value. The cmark AST is freed before the call
-returns. This preview caps input at 4 MiB and exported nodes at 100,000.
+`(markdown-parse revision utf8-bytevector)` rejects malformed UTF-8 and
+inputs over 4 MiB. It neither mutates nor retains the input. The document
+exposes the caller's opaque `markdown-revision` and ordered `markdown-blocks`.
+Nodes expose their kind, optional literal text, ordered children and symbol-keyed
+attribute alist. `markdown-byte-range` returns a zero-based half-open pair
+`(start . end)` for a complete top-level block, or `#f` on inline and child
+nodes. Block ranges exclude trailing line terminators, include internal ones,
+and refer to original bytes, including CRLF. They are for navigation and
+diagnostics, not permission to rewrite a document or an inline entity.
 
-`markdown-node-source-position` returns `#(start-line start-column end-line end-column)`
-or `#f`. These are **cmark-gfm coordinates, not byte edit ranges**. Tabs,
-inline delimiters, and extension nodes require a separate validation layer.
-Never use an unchecked location to edit or serialize the original source.
-Malformed UTF-8 is replaced in the parser's view without changing the input;
-whether such data may be edited belongs to the document host.
+## Supported dialect
 
-Initial scope includes CommonMark blocks and the cmark-gfm table, task list,
-strikethrough, autolink, and tag-filter extensions. Tag filtering is not an
-HTML safety policy: any raw HTML remains inert data for the caller.
-No Crafactory-specific syntax, table alignment API, precise source-map
-adapter, or incremental parsing is promised in this first package.
-See the [GFM spec](https://github.github.com/gfm/) and the
-[cmark-gfm project and license](https://github.com/github/cmark-gfm).
+ATX headings, paragraphs, flat bullet and numbered lists, tasks, quoted text,
+backtick fences, and pipe tables with outer delimiters and optional alignment.
+Inline tokens include single-backtick code, asterisk emphasis and strong text,
+strike, simple links/images and escapes. Inline matching is limited to 256
+characters of lookahead per delimiter; inline formatting is not recursive.
+Raw HTML stays literal and link/image destinations are data only. The parser
+does not touch the filesystem, open links, fetch images, or evaluate code.
+
+This is not a CommonMark/GFM conformance claim. Nested containers, setext
+headings, reference links, balanced URL parentheses, autolinks, and
+inline ranges are not implemented. Unsupported constructs fall back to text
+when not consumed by a supported enclosing block. No rendering, incremental
+parsing, or Crafactory-specific syntax is included here.

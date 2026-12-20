@@ -18,15 +18,30 @@ jobs:
             libx11-dev libfreetype-dev libfontconfig-dev pkg-config \
             mesa-vulkan-drivers libvulkan-dev unzip fonts-noto-cjk \
             libavcodec-dev libavformat-dev libavutil-dev libswscale-dev libswresample-dev libasound2-dev
-      - id: setup-npl
-        uses: npl-lang/setup-npl@v1
+      # Use the SDK revision from the last successful master CI. Moving NPL
+      # master currently fails the unchanged design-system and theme tests.
+      - name: Check out the known-good NPL SDK source
+        uses: actions/checkout@v7
+        with:
+          repository: kimmywork/npl
+          ref: 89b494af1956657b85551a445342d98deddec990
+          path: .cache/npl-ci-src
+          persist-credentials: false
+
+      - name: Build and install the pinned NPL SDK
+        run: |
+          cmake -S .cache/npl-ci-src -B "$RUNNER_TEMP/npl-build" -G Ninja \
+            -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_PREFIX="$RUNNER_TEMP/npl-sdk"
+          cmake --build "$RUNNER_TEMP/npl-build" --parallel 2
+          cmake --install "$RUNNER_TEMP/npl-build"
+          echo "$RUNNER_TEMP/npl-sdk/bin" >> "$GITHUB_PATH"
 
       - name: Fetch wgpu-native
         run: ./tools/fetch_wgpu_native.sh
 
       - name: Build libnpl_ui
         run: |
-          cmake -S . -B build -G Ninja -DNPL_PREFIX="${{ steps.setup-npl.outputs.toolchain-path }}"
+          cmake -S . -B build -G Ninja -DNPL_PREFIX="$RUNNER_TEMP/npl-sdk"
           cmake --build build
 
       - name: Run tests

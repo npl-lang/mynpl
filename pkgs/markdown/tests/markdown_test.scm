@@ -1,70 +1,86 @@
-(import (scheme base) (scheme write) (mynpl markdown))
+(import (scheme base) (npl test) (mynpl markdown))
 
-(define checks 0)
-(define (check label actual expected)
-  (set! checks (+ checks 1))
-  (unless (equal? actual expected)
-    (error label actual expected)))
-(define (parse text) (markdown-nodes (markdown-parse 'rev-1 (string->utf8 text))))
-(define (nodes-of kind rows)
-  (let loop ((left rows) (out '()))
-    (cond ((null? left) (reverse out))
-          ((eq? kind (markdown-node-kind (car left)))
-           (loop (cdr left) (cons (car left) out)))
-          (else (loop (cdr left) out)))))
-(define (first kind rows) (car (nodes-of kind rows)))
-(define (position-of kind text)
-  (markdown-node-source-position (first kind (parse text))))
+(define (parse s) (markdown-blocks (markdown-parse 'test (string->utf8 s))))
+(define (kinds nodes) (map markdown-kind nodes))
+(define (texts nodes) (map markdown-text nodes))
+(define (children node) (markdown-children node))
+(define (attr node name) (cdr (assq name (markdown-attributes node))))
+(define ticks (make-string 3 (integer->char 96)))
 
-(let* ((bytes (string->utf8 "# 中文\r\n\r\nText **é** and [ref](note.md \"Hint\").\r\n"))
-       (copy (bytevector-copy bytes))
-       (doc (markdown-parse 'rev-42 bytes))
-       (nodes (markdown-nodes doc)))
-  (check "document record" (markdown-document? doc) #t)
-  (check "revision echo" (markdown-revision doc) 'rev-42)
-  (check "input untouched" bytes copy)
-  (check "preorder root" (markdown-node-kind (car nodes)) 'document)
-  (check "root depth" (markdown-node-depth (car nodes)) 0)
-  (check "heading depth" (markdown-node-depth (first 'heading nodes)) 1)
-  (check "heading level" (markdown-node-heading-level (first 'heading nodes)) 1)
-  (check "decoded wide literal" (markdown-node-literal (first 'text nodes)) "中文")
-  (check "decoded narrow literal" (markdown-node-literal
-                                     (car (nodes-of 'text (cdr (memq (first 'strong nodes) nodes))))) "é")
-  (check "CRLF line and UTF-8 columns"
-         (markdown-node-source-position (first 'heading nodes)) '#(1 1 1 8))
-  (check "paragraph after CRLF" (vector-ref (markdown-node-source-position
-                                              (first 'paragraph nodes)) 0) 3)
-  (check "link destination" (markdown-node-destination (first 'link nodes)) "note.md")
-  (check "link title" (markdown-node-title (first 'link nodes)) "Hint"))
+(test-begin "mynpl markdown")
 
-(let ((nodes (parse (string-append
-                      "- [ ] open\n- [x] closed\n\n"
-                      "| text | other |\n| --- | --- |\n| a \\| b | 中文 |\n\n"
-                      "```scheme\n(display 1)\n```\n\n"
-                      "~~removed~~ https://example.com\n"))))
-  (check "GFM task states" (map markdown-node-task-state (nodes-of 'tasklist nodes))
-         '(unchecked checked))
-  (check "GFM table" (length (nodes-of 'table nodes)) 1)
-  (check "GFM table cells" (length (nodes-of 'table_cell nodes)) 4)
-  (check "escaped table delimiter" (and (member "a | b" (map markdown-node-literal nodes)) #t) #t)
-  (check "fence language" (markdown-node-info (first 'code_block nodes)) "scheme")
-  (check "code literal" (markdown-node-literal (first 'code_block nodes)) "(display 1)\n")
-  (check "GFM strikethrough" (length (nodes-of 'strikethrough nodes)) 1)
-  (check "GFM autolink" (markdown-node-destination (first 'link nodes)) "https://example.com"))
+(test-group "source contract"
+  (let* ((bytes (string->utf8 "# 中文\r\n\rtext é\n"))
+         (before (bytevector-copy bytes))
+         (doc (markdown-parse 'revision-42 bytes))
+         (blocks (markdown-blocks doc)))
+    (test-assert "document" (markdown-document? doc))
+    (test-equal "opaque revision" 'revision-42 (markdown-revision doc))
+    (test-equal "input unchanged" before bytes)
+    (test-equal "ordered blocks" '(heading paragraph) (kinds blocks))
+    (test-equal "multibyte half-open ranges across CRLF and CR"
+                '((0 . 8) (11 . 18)) (map markdown-byte-range blocks))
+    (test-equal "round trip byte slice" "# 中文"
+                (let ((r (markdown-byte-range (car blocks))))
+                  (utf8->string (bytevector-copy bytes (car r) (cdr r)))))
+    (test-equal "inline nodes have no edit span" #f
+                (markdown-byte-range (car (children (car blocks))))))
+  (test-equal "empty" '() (parse ""))
+  (test-assert "wrong input type" (guard (e (else #t)) (markdown-parse 'r "x") #f))
+  (test-assert "invalid UTF-8 rejected" (guard (e (else #t))
+                                         (markdown-parse 'r (bytevector 255)) #f))
+  (test-assert "input limit" (guard (e (else #t))
+                               (markdown-parse 'r (make-bytevector 4194305)) #f)))
 
-(check "tab indentation reported without mapping to editable bytes"
-       (position-of 'code_block "\tcode\n") '#(1 2 1 5))
-(check "empty document" (map markdown-node-kind (parse "")) '(document))
-(check "raw HTML is represented as literal data"
-       (markdown-node-literal (first 'html_inline (parse "Read <b>text</b>."))) "<b>")
-(let* ((bad (bytevector 255))
-       (rows (markdown-nodes (markdown-parse 'invalid-utf8 bad))))
-  (check "malformed UTF-8 is replaced in the AST"
-         (markdown-node-literal (first 'text rows)) (string (integer->char #xfffd)))
-  (check "malformed UTF-8 bytes stay untouched" (bytevector-u8-ref bad 0) 255))
-(check "wrong input type rejected"
-       (guard (exn (else #t)) (markdown-parse 'rev "not bytes") #f) #t)
-(check "input cap enforced"
-       (guard (exn (else #t))
-         (markdown-parse 'rev (make-bytevector (+ (* 4 1024 1024) 1) 32)) #f) #t)
-(display "Markdown checks: ") (write checks) (newline)
+(test-group "blocks and recovery"
+  (let ((page (parse (string-append "# Title\nParagraph\n\n"
+                                   "> 中文\n> still here\n\n"
+                                   "- [ ] open\n- [X] complete\n\n"
+                                   "1. one\n2. two\n\n" ticks
+                                   "scheme\n(display 1)\n" ticks "\n"))))
+    (test-equal '(heading paragraph quote list list code-block) (kinds page))
+    (test-equal 1 (attr (car page) 'level))
+    (test-equal '("中文\nstill here") (texts (children (list-ref page 2))))
+    (test-equal '(open done) (map (lambda (item) (attr item 'task))
+                                  (children (list-ref page 3))))
+    (test-equal 'ordered (attr (list-ref page 4) 'style))
+    (test-equal "scheme" (attr (list-ref page 5) 'info))
+    (test-equal "(display 1)" (markdown-text (list-ref page 5))))
+  (test-equal "unclosed fence remains code" "a\n# not a heading"
+              (markdown-text (car (parse (string-append ticks "\na\n# not a heading")))))
+  (test-equal "four backticks are not closed by three"
+              (string-append ticks "\nx") (markdown-text
+                (car (parse (string-append ticks (string (integer->char 96)) "\n" ticks "\nx")))))
+  (test-equal "heading marker needs whitespace" '(paragraph) (kinds (parse "##not heading")))
+  (test-equal "mixed paragraphs join" '("first\nsecond")
+              (texts (children (car (parse "first\nsecond"))))))
+
+(test-group "inline and inert content"
+  (let* ((bq (string (integer->char 96)))
+         (tokens (children (car (parse (string-append
+                   "**bold** *em* ~~old~~ " bq "code" bq " [local](note.md) ![alt](pic.png)"))))))
+    (test-equal '(strong text emphasis text strike text code text link text image) (kinds tokens))
+    (test-equal "note.md" (attr (list-ref tokens 8) 'destination))
+    (test-equal "alt" (markdown-text (list-ref tokens 10))))
+  (test-equal "no HTML execution or interpretation" '("<script>alert(1)</script>")
+              (texts (children (car (parse "<script>alert(1)</script>")))))
+  (test-equal "unmatched opening delimiter stays literal" '("unfinished [note](link")
+              (texts (children (car (parse "unfinished [note](link")))))
+  (test-equal "escaped emphasis character stays literal" '("*literal")
+              (texts (children (car (parse "\\*literal"))))))
+
+(test-group "pipe tables"
+  (let* ((table (car (parse "| A | B |\n| :---: | ---: |\n| 中\\|文 | é |")))
+         (rows (children table))
+         (row (children (cadr rows))))
+    (test-equal 'table (markdown-kind table))
+    (test-equal '(center right) (attr table 'alignment))
+    (test-equal '(table-header table-row) (kinds rows))
+    (test-equal '("中|文" "é") (map (lambda (cell) (markdown-text (car (children cell)))) row)))
+  (test-equal "malformed guide stays paragraph" '(paragraph)
+              (kinds (parse "| A | B |\n| -- | --- |")))
+  (test-equal "mismatched-width row becomes a paragraph" '(table paragraph)
+              (kinds (parse "| A | B |\n| --- | --- |\n| only |"))))
+
+(test-end "mynpl markdown")
+(finish-tests "mynpl markdown")
