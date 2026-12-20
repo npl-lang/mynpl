@@ -1,0 +1,7 @@
+(define-library (mynpl markdown html)
+  (export markdown->html markdown-write-html)
+  (import (scheme base) (scheme char) (scheme cxr) (scheme write)
+          (only (npl string) string-contains)
+          (only (npl hashtable) make-hash-table hash-table-set! hash-table-ref/default)
+          (mynpl markdown))
+  (include "html.scm"))

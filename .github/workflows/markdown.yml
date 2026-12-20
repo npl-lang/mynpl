@@ -1,0 +1,31 @@
+name: Markdown subpackage
+
+on:
+  push:
+    branches: [master]
+    paths: ["pkgs/markdown/**", "pkgs/markdown-html/**", ".github/workflows/markdown.yml"]
+  pull_request:
+    paths: ["pkgs/markdown/**", "pkgs/markdown-html/**", ".github/workflows/markdown.yml"]
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: npl-lang/setup-npl@v1
+        with:
+          version: master
+      - name: Test and build the pure NPL package
+        run: |
+          npl --manifest pkgs/markdown/package.meta --locked test
+          npl --manifest pkgs/markdown/package.meta --locked build
+          npl --manifest pkgs/markdown-html/package.meta --locked test
+          npl --manifest pkgs/markdown-html/package.meta --locked build
+          npl --manifest pkgs/markdown-html/package.meta --locked build markdown-html --no-precompile -o "$RUNNER_TEMP/markdown-html"
+      - name: Compare exact HTML against pinned upstream fixtures
+        run: |
+          curl --retry 3 -fsSL https://spec.commonmark.org/0.31.2/spec.json -o "$RUNNER_TEMP/commonmark.json"
+          curl --retry 3 -fsSL https://raw.githubusercontent.com/github/cmark-gfm/0.29.0.gfm.13/test/extensions.txt -o "$RUNNER_TEMP/gfm.txt"
+          npl --manifest pkgs/markdown-html/package.meta --locked build markdown-conformance --no-precompile -o "$RUNNER_TEMP/markdown-conformance"
+          "$RUNNER_TEMP/markdown-conformance" "$RUNNER_TEMP/commonmark.json"
+          "$RUNNER_TEMP/markdown-conformance" "$RUNNER_TEMP/gfm.txt" --gfm-extensions
