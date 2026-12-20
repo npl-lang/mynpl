@@ -1,13 +1,14 @@
 # RFC: Fieldbook document workspace
 
-Status: proposed. This patch adds a reference theme and review fixture only.
-It does not add a Markdown parser, document renderer, editor, or Vault writes.
+Status: proposed. The accompanying native example opens two real Markdown
+fixtures using the pure-NPL subpackage. It is a read-only reference, not a
+general-purpose document widget, editor or Vault integration.
 
 ## Ownership
 
 | Layer | Owns |
 |---|---|
-| Markdown subpackage (`pkgs/markdown`) | CommonMark/GFM AST and source metadata, without UI or GPU dependencies |
+| Markdown subpackage (`pkgs/markdown`) | AST and block byte ranges for the supported Markdown dialect, without UI or GPU dependencies |
 | mynpl | Document view, text editor, accessibility semantics, and viewport interactions |
 | Crafactory | Vault storage, YAML, wiki links, embeds, commands, graph data, and Canvas persistence |
 
@@ -35,13 +36,14 @@ Storage and resolving references do not belong in the toolkit.
 
 ## Sequence and review gates
 
-1. **Reference workspace:** verify the example, both themes, and focus/contrast.
-   The controls currently switch between static reference pages only.
-2. **Parser subpackage:** prove the AST contract using the GFM fixtures and
-   explicit cases for CRLF, tabs, non-ASCII text, and escapes. Dependency
-   installation must not affect builds of the root UI package.
-3. **Reader and editor, independently:** reader adds selectable blocks and
-   scrolling; editor adds a piece table, grapheme-aware navigation, history, and
+1. **Parser subpackage:** verify the supported dialect, tree and byte-range
+   contract for mixed line endings, non-ASCII text, and escapes. The root UI
+   package does not depend on the parser.
+2. **Reference workspace:** verify actual Markdown rendering, theme and note
+   switching, local link navigation, and the scrollable reader and outline.
+3. **Reader and editor, independently:** graduate the reader into a selectable,
+   accessible, virtualized document widget. Build an editor with a piece table,
+   grapheme-aware navigation, history, and
    IME. Check real macOS arm64 input in addition to headless event injection.
 4. **Shared transactions:** preview a note, toggle a task, edit a table cell
    using Chinese IME, undo, save, reopen, and compare the untouched source bytes.
@@ -54,22 +56,30 @@ Design reference: [GFM specification](https://github.github.com/gfm/) and
 [WCAG 2.2](https://www.w3.org/TR/WCAG22/). Contrast checks are not a claim of
 platform accessibility conformance.
 
-## Preview
+## Native reader
 
-![Fieldbook reference workspace in the light theme](images/fieldbook-light.png)
+![Fieldbook rendering the Markdown sample in its light theme](images/fieldbook-light.png)
 
-![Fieldbook reference workspace in the dark theme](images/fieldbook-dark.png)
+![Fieldbook rendering the Markdown sample in its dark theme](images/fieldbook-dark.png)
 
 From the mynpl root with native dependencies installed (see the README):
 
 ```sh
-npl --no-precompile run examples/ui/fieldbook_preview.scm
-npl --no-precompile run examples/ui/fieldbook_preview.scm --check
-npl --no-precompile run examples/ui/fieldbook_preview.scm --headless light /tmp/fieldbook-light.ppm
-npl --no-precompile run examples/ui/fieldbook_preview.scm --headless dark /tmp/fieldbook-dark.ppm
+npl --manifest examples/fieldbook/package.meta --locked test
+npl --manifest examples/fieldbook/package.meta --locked build fieldbook -o /tmp/fieldbook
+/tmp/fieldbook
+/tmp/fieldbook --headless light /tmp/fieldbook-light.ppm
+/tmp/fieldbook --headless dark /tmp/fieldbook-dark.ppm
 ```
 
-Tab to move between controls and Enter or Space to activate. The check covers
-contrast in both palettes, keyboard theme switching, and keyboard note selection.
-The fixture in `examples/ui/fixtures/fieldbook.md` is input for later parser and
-editing checks. The demo deliberately does not pretend to parse it.
+Run the binary from the repository root or the example directory, with mynpl's
+native library and shared NPL runtime available as for other examples. Tab moves
+between controls, Enter or Space activates them, and the outline jumps to a
+heading. The tests read the fixtures and also supply independent Markdown bytes
+to verify that the render tree does not contain hardcoded note content.
+
+Headings, prose, lists, task states, quotes, tables, and code blocks render from
+the AST. For this reference, links are separate controls and only the two known
+notes can open. Unknown destinations and image labels are shown without fetching
+anything. Inline styling beyond block-level presentation, document selection,
+editing, and generalized link/image resolution are outside this example.

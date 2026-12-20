@@ -1,0 +1,1 @@
+(npl-lock (format 1) (git) (packages ("4f914e946dda41ac93c291a9468a5c97d99704e021ea53cd7e068ac4b0442ceb" ((path "../..") (path "../../pkgs/markdown"))) ("daaf2e3bdfad62b88fb0cc04c1a52a2bf28029d44251f9c44e33a93639fb2b1c" ()) ("5322f31494908bdced2e5510c08b87b7e2b470dd83a4c8b5d43a48425f381db2" ())))
