@@ -24,6 +24,13 @@
 (test-equal "<p><a href=\"relative?x=%22y%22\">x</a></p>\n" (html "[x](<relative?x=\"y\">)"))
 (test-equal "<p><del>one</del> and <del><strong>two</strong></del></p>\n"
             (html "~one~ and ~~**two**~~" '(gfm)))
+(test-equal "<p><img src=\"photo.png\" alt=\"first second\" /></p>\n"
+            (html "![**first**\\\nsecond](photo.png)"))
+(test-equal "<p><img src=\"photo.png\" alt=\"first second\" /></p>\n"
+            (html "![first  \nsecond](photo.png)"))
+(test-equal (string-append "<ul>\n<li><input type=\"checkbox\" disabled=\"\" /></li>\n"
+                           "<li><input type=\"checkbox\" checked=\"\" disabled=\"\" /></li>\n</ul>\n")
+            (html "- [ ]\n- [x]\n" '(gfm)))
 (test-equal "<p>A &lt;xmp>safe&lt;/xmp> <em>yes</em></p>\n"
             (markdown->html (markdown-parse 'test (string->utf8 "A <xmp>safe</xmp> <em>yes</em>") '(gfm))
                             'gfm-spec))
