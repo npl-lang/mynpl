@@ -23,6 +23,14 @@ jobs:
           version: master
       - name: Fetch wgpu-native
         run: ./tools/fetch_wgpu_native.sh
+      - name: Build libnpl_ui
+        env:
+          NPL_TOOLCHAIN: ${{ steps.sdk.outputs.toolchain-path }}
+        run: |
+          cmake -S . -B "$RUNNER_TEMP/fieldbook-native" \
+            -DCMAKE_BUILD_TYPE=Release -DNPL_PREFIX="$NPL_TOOLCHAIN"
+          cmake --build "$RUNNER_TEMP/fieldbook-native" --parallel 2
+          test -s lib/npl/native/libnpl_ui.so
       - name: Test, build and render all six views
         env:
           NPL_NATIVE_LINK: shared

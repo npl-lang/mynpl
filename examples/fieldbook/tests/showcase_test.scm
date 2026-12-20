@@ -1,7 +1,7 @@
 (import (scheme base) (scheme cxr) (npl test)
         (npl ui) (npl ui automation)
-        (only (npl ui scene) node-prop-ref node-scroll-y node-translate-y scene-dispatch-wheel!)
-        (only (npl ui native) KEY-RIGHT KEY-ENTER)
+        (only (npl ui scene) node-prop-ref node-parent node-scroll-y node-translate-y scene-dispatch-wheel!)
+        (only (npl ui native) KEY-RIGHT KEY-ENTER MOD-CTRL MOD-SUPER)
         (only (mynpl markdown) markdown-parse markdown-blocks)
         (fieldbook showcase))
 
@@ -176,6 +176,61 @@
     (test-assert "final partial page mounted" (ui-auto-find-text ui "Preview 75"))
     (click ui 'preview-prev)
     (test-assert "previous page restored" (ui-auto-find-text ui "Preview 37"))))
+
+(test-group "nested preview actions"
+  (let* ((draft (string-append "# **[[A#Heading|Heading action]]**\n\n"
+                               "**[[B#^block|Paragraph action]]**\n\n"
+                               "- **[[C|List action]]**\n\n"
+                               "> **[[D|Quote action]]**\n\n"
+                               "| Header |\n| --- |\n| **[[E#Cell\\|Cell action]]** |"))
+         (opened '())
+         (blocks (make-signal (studio-knowledge-blocks draft)))
+         (ui (ui-auto-mount
+               (list 'box '(width 680 height 680 direction column)
+                     (studio-document-preview blocks (lambda (target) (set! opened (cons target opened)))))
+               680 680)))
+    (test-equal "each wiki link has exactly one action" 5
+                (length (ui-auto-find-all ui
+                          (lambda (n) (eq? 'wiki (node-prop-ref n 'studio-id #f))))))
+    (for-each (lambda (caption)
+                (let* ((text (ui-auto-find-text ui (string-append "↗ " caption)))
+                       (button (let ascend ((node text))
+                                 (and node
+                                      (if (eq? 'wiki (node-prop-ref node 'studio-id #f))
+                                          node (ascend (node-parent node)))))))
+                  (test-assert (string-append "nested wiki action: " caption) button)
+                  (when button (ui-auto-click! ui button))))
+              '("Heading action" "Paragraph action" "List action" "Quote action" "Cell action"))
+    (test-equal "callbacks receive the unmodified targets in click order"
+                '("A#Heading" "B#^block" "C" "D" "E#Cell") (reverse opened))))
+
+(test-group "preview limit and undo recovery"
+  (define (repeat-text n str)
+    (let ((out (open-output-string)))
+      (do ((i 0 (+ i 1))) ((= i n) (get-output-string out)) (write-string str out))))
+  (define (check-draft insert message)
+    (let* ((ui (mount "workspace")) (editor (find-id ui 'editor)))
+      (click ui 'editor)
+      (ui-auto-ime-commit! ui insert)
+      (test-assert "preview shows the applicable limit" (ui-auto-find-text ui message))
+      (test-assert "inspector shows its paused state" (ui-auto-find-text ui "LINKS & MAP PAUSED"))
+      (test-assert "no stale outgoing link" (not (find-id ui "related-01")))
+      (test-assert "no stale link map" (not (ui-auto-find-text ui "LOCAL LINK MAP")))
+      (test-assert "editor is not remounted" (eq? editor (find-id ui 'editor)))
+      (test-assert "draft remains edited" (ui-auto-find-text ui "EDITED · IN MEMORY"))
+      (ui-auto-key! ui 90 (+ MOD-CTRL MOD-SUPER))
+      (test-assert "undo restores prior draft" (ui-auto-find-text ui "SAMPLE"))
+      (test-assert "preview diagnostic clears" (not (ui-auto-find-text ui message)))
+      (test-assert "inspector resumes with valid links" (find-id ui "related-01"))))
+  ;; Insert at a new block boundary; the original draft is restored with Ctrl+Z.
+  (test-equal "a draft at exactly 4 MiB remains parseable" '()
+              (studio-knowledge-blocks (make-string (* 4 1024 1024) #\space)))
+  (check-draft (make-string (+ (* 4 1024 1024) 1) #\space)
+               "Draft exceeds 4 MiB. Shorten it to resume preview.")
+  (let* ((row (string-append (repeat-text 256 "|x") "|\n"))
+         (delimiter (string-append (repeat-text 256 "|---") "|\n")))
+    (check-draft (string-append "\n\n" row delimiter (repeat-text 256 row) "\n\n")
+                 "Reduce this draft to 65,536 table cells or fewer.")))
 
 (test-end "Fieldbook showcase")
 (finish-tests "Fieldbook showcase")

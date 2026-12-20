@@ -157,16 +157,21 @@
   (let ((fragment (string-contains target "#")))
     (if fragment (substring target 0 fragment) target)))
 
-(define (studio-wiki-targets nodes)
+(define (knowledge-inline-nodes nodes)
   (let walk ((rest nodes) (pending '()) (out '()))
     (cond ((null? rest)
            (if (null? pending) (reverse out) (walk (car pending) (cdr pending) out)))
           (else
-           (let* ((n (car rest)) (children (markdown-children n))
-                  (out (if (eq? (markdown-kind n) 'wikilink)
-                           (cons (attr n 'destination "") out) out)))
+           (let* ((n (car rest)) (kind (markdown-kind n))
+                  (matched? (memq kind '(wikilink embed)))
+                  (children (if (or matched? (eq? kind 'image)) '() (markdown-children n)))
+                  (out (if matched? (cons n out) out)))
              (if (null? children) (walk (cdr rest) pending out)
                  (walk children (cons (cdr rest) pending) out)))))))
+(define (studio-wiki-targets nodes)
+  (map (lambda (n) (attr n 'destination ""))
+       (filter (lambda (n) (eq? (markdown-kind n) 'wikilink))
+               (knowledge-inline-nodes nodes))))
 (define (note-seed note)
   (if (string=? (car note) "00") seed
       (string-append "# " (note-title note) "\n\n"
@@ -199,9 +204,20 @@
          border-color ,(tone 'border) bg ,(tone 'surface))
      ,(label heading) ,@children))
 
+(define (knowledge-actions block open)
+  (map (lambda (n)
+         (if (eq? (markdown-kind n) 'wikilink)
+             (action 'wiki (string-append "↗ " (markdown-text n))
+               22 'outline off (lambda (_) (open (attr n 'destination ""))))
+             (chip (string-append "Embed: " (markdown-text n)) 'text-muted)))
+       (knowledge-inline-nodes (markdown-children block))))
+
 (define (preview-block block open)
   (case (markdown-kind block)
-    ((heading) (txt (if (= (attr block 'level 2) 1) 23 16) 700 'text (node-prose block)))
+    ((heading)
+     (let ((title (txt (if (= (attr block 'level 2) 1) 23 16) 700 'text (node-prose block)))
+           (actions (knowledge-actions block open)))
+       (if (null? actions) title `(box (direction column gap 3) ,title ,@actions))))
     ((thematic-break) (rule))
     ((callout)
      (let* ((kind (attr block 'type "note"))
@@ -255,7 +271,9 @@
                         bg ,(tone (if (eq? (markdown-kind row) 'table-header)
                                        'surface-hover 'surface)))
                     ,@(map (lambda (cell)
-                             `(box (flex 1 flex-basis 0) ,(txt 12 500 'text (node-prose cell))))
+                             `(box (flex 1 flex-basis 0 min-width 0 direction column gap 3)
+                                ,(txt 12 500 'text (node-prose cell))
+                                ,@(knowledge-actions cell open)))
                            (markdown-children row))))
                (markdown-children block))))
     ((code-block)
@@ -265,19 +283,11 @@
      `(box (direction column gap 3)
         ,(txt 13 400 (if (eq? (markdown-kind block) 'quote) 'text-muted 'text)
               (node-prose block))
-        ,@(let loop ((xs (markdown-children block)) (out '()))
-            (if (null? xs) (reverse out)
-                (let* ((n (car xs)) (kind (markdown-kind n))
-                       (control (cond ((eq? kind 'wikilink)
-                                       (action 'wiki (string-append "↗ " (markdown-text n))
-                                         22 'outline off (lambda (_) (open (attr n 'destination "")))))
-                                      ((eq? kind 'embed)
-                                       (chip (string-append "Embed: " (markdown-text n)) 'text-muted))
-                                      (else #f))))
-                  (loop (cdr xs) (if control (cons control out) out)))))))))
+        ,@(knowledge-actions block open)))))
 
-(define (studio-document-preview blocks open)
-  (let* ((cursor (make-signal 0)) (size 36)
+(define (studio-document-preview blocks open . diagnostic)
+  (let* ((problem (if (pair? diagnostic) (car diagnostic) (lambda () #f)))
+         (cursor (make-signal 0)) (size 36)
          (pages (make-computed
                   (lambda () (max 1 (quotient (+ (length (signal-get blocks)) (- size 1)) size)))))
          (active (lambda () (min (signal-get cursor) (- (signal-get pages) 1))))
@@ -307,6 +317,11 @@
             (lambda (xs)
               (scroll 'preview
                 (list `(box (direction column gap 9 padding (10 12))
+                         ,(ui-show problem
+                            (lambda ()
+                              (block-card "PREVIEW PAUSED"
+                                (list (txt 13 600 'warning problem)
+                                      (txt 12 400 'text-muted "Your draft is still editable.")))))
                          ,@(map (lambda (b) (preview-block b open)) (signal-peek xs)))))))))))
 
 (define (graph-view w h . labels)
@@ -329,9 +344,26 @@
   (define compact-details? (make-signal #f))
   (define (details-visible?)
     (or (not (narrow-workspace?)) (signal-get compact-details?)))
+  (define parsed-draft
+    (make-computed
+      (lambda ()
+        (let ((draft (text-buffer-text (note-buffer (signal-get selected) buffers))))
+          (guard (condition
+                   ((error-object? condition)
+                    (let ((message (error-object-message condition)))
+                      (cond ((string=? message "Markdown input exceeds 4 MiB")
+                             (cons 'limit "Draft exceeds 4 MiB. Shorten it to resume preview."))
+                            ((string=? message "Markdown table cell limit exceeded")
+                             (cons 'limit "Reduce this draft to 65,536 table cells or fewer."))
+                            (else (raise condition))))))
+            (cons 'ok (studio-knowledge-blocks draft)))))))
   (define selected-blocks
     (make-computed
-      (lambda () (studio-knowledge-blocks (text-buffer-text (note-buffer (signal-get selected) buffers))))))
+      (lambda () (let ((result (signal-get parsed-draft)))
+                   (if (eq? (car result) 'ok) (cdr result) '())))))
+  (define (parse-problem)
+    (let ((result (signal-get parsed-draft)))
+      (and (eq? (car result) 'limit) (cdr result))))
   (define (center-width)
     (max 120 (- (vector-ref (signal-get window-size-signal) 0)
                 index-width 1 (if (details-visible?) (+ details-width 1) 0))))
@@ -373,7 +405,7 @@
             (open (car rest)) (loop (cdr rest))))))
   (define (center note)
     (let ((buffer (note-buffer note buffers))
-          (reader (studio-document-preview selected-blocks open-link)))
+          (reader (studio-document-preview selected-blocks open-link parse-problem)))
         `(box (height ,body-height min-width 0 direction column bg ,(tone 'surface))
            (box (height 30 flex-shrink 0 direction row align center gap 6 padding (0 9)
                  bg ,(tone 'surface-alt))
@@ -424,16 +456,22 @@
                             (signal-set! pinned
                               (if (member id ids) (filter (lambda (x) (not (equal? x id))) ids)
                                   (cons id ids))))))))
-       ,(block-card "OUTGOING LINKS"
-          (list (ui-for links car
-                  (lambda (s) (let ((n (signal-peek s)))
-                    (action (string-append "related-" (car n)) (note-title n)
-                            23 'ghost off (lambda (_) (open n))))))
-                (ui-show (lambda () (null? (links)))
-                  (lambda () (txt 12 400 'text-muted "No resolved links in this draft.")))))
-       ,(block-card "LOCAL LINK MAP"
-          (list (ui-for (lambda () (list (map note-title (links)))) (lambda (x) x)
-                  (lambda (s) (graph-view 207 155 (note-title note) (signal-peek s))))))
+       ,(ui-show parse-problem
+          (lambda ()
+            (block-card "LINKS & MAP PAUSED" (list (txt 12 600 'warning parse-problem)))))
+       ,(ui-show (lambda () (not (parse-problem)))
+          (lambda ()
+            `(box (direction column gap 6)
+               ,(block-card "OUTGOING LINKS"
+                  (list (ui-for links car
+                          (lambda (s) (let ((n (signal-peek s)))
+                            (action (string-append "related-" (car n)) (note-title n)
+                                    23 'ghost off (lambda (_) (open n))))))
+                        (ui-show (lambda () (null? (links)))
+                          (lambda () (txt 12 400 'text-muted "No resolved links in this draft.")))))
+               ,(block-card "LOCAL LINK MAP"
+                  (list (ui-for (lambda () (list (map note-title (links)))) (lambda (x) x)
+                          (lambda (s) (graph-view 207 155 (note-title note) (signal-peek s)))))))))
        ,(block-card "SESSION" (list (txt 12 400 'text-muted "Drafts stay in memory.")))))
   `(box (height ,body-height direction row)
      (box (width ,index-width flex-shrink 0 direction column gap 4 padding 7 bg ,(tone 'surface-alt))

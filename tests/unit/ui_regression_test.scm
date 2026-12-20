@@ -132,6 +132,25 @@
   (check "20 idle ticks submit no extra frames"
          (= (ui-run-headless-ticks 120 80 app 20) 1)))
 
+;; Failed painting still releases the reactive root and restores scale.
+(let ((cleaned? #f)
+      (old-scale (ui-scale-factor)))
+  (check "headless frame propagates the original render exception"
+    (guard (condition
+             ((error-object? condition)
+              (string=? (error-object-message condition) "failed paint")))
+      (ui-run-headless-frame
+        120 80
+        (lambda ()
+          (on-cleanup (lambda () (set! cleaned? #t)))
+          (let ((node (mount-vnode '(box (width 20 height 20)))))
+            (node-prop-set! node 'on-paint (lambda args (error "failed paint")))
+            node))
+        2.0)
+      #f))
+  (check "headless frame disposes its root on failure" cleaned?)
+  (check "headless frame restores scale on failure" (= old-scale (ui-scale-factor))))
+
 ;; 6. Half-leading centers a single glyph in a fixed-height control.
 (let* ((rgba
         (ui-run-headless-frame
