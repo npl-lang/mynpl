@@ -2,6 +2,7 @@
 ; The GPU submit is intentionally excluded so the threshold covers the work
 ; the C scene owns (tick + layout + display-list generation).
 (import (scheme base)
+        (npl test)
         (scheme write)
         (scheme time)
         (npl ui)
@@ -43,7 +44,7 @@
 (define elapsed (- (current-jiffy) start))
 (define avg-ms (/ (* 1000.0 elapsed) (jiffies-per-second) 100.0))
 (display "scene bench avg ms/frame: ") (display avg-ms) (newline)
-(if (> avg-ms 3.0)
-    (error "ui_scene_bench_test: frame budget exceeded" avg-ms))
-(display "ALL UI SCENE BENCH TESTS PASSED")
-(newline)
+(test-begin "ui-scene-bench-test")
+(test-assert "scene bench avg ms/frame within 3.0ms budget" (<= avg-ms 3.0))
+(test-end "ui-scene-bench-test")
+(finish-tests "ui-scene-bench-test")

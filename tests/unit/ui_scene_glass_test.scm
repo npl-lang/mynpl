@@ -1,19 +1,15 @@
 ; Scene-integrated glass: node `glass #t` style emits CMD_GLASS through the
 ; C retained-scene painter and composites over the Kawase backdrop.
 (import (scheme base)
+        (npl test)
         (scheme write)
         (npl ui))
 
+(test-begin "ui-scene-glass-test")
+
 (define w 240)
 (define h 170)
-(define failures 0)
 
-(define (check name cond)
-  (if cond
-      (begin (display "PASS: ") (display name) (newline))
-      (begin
-        (set! failures (+ failures 1))
-        (display "FAIL: ") (display name) (newline))))
 
 (define (px rgba x y)
   (let ((p (* (+ (* y w) x) 4)))
@@ -44,19 +40,17 @@
        (center (px rgba 120 85))
        (outside-l (px rgba 20 85))
        (outside-r (px rgba 220 85)))
-  (check "scene glass blends both halves into the left side"
+  (test-assert "scene glass blends both halves into the left side"
          (and (> (car left) 30) (> (list-ref left 2) 30)))
-  (check "scene glass blends both halves into the right side"
+  (test-assert "scene glass blends both halves into the right side"
          (and (> (car right) 30) (> (list-ref right 2) 30)))
-  (check "scene glass rim is brighter than the center"
+  (test-assert "scene glass rim is brighter than the center"
          (> (+ (car rim) (list-ref rim 1) (list-ref rim 2))
             (+ (car center) (list-ref center 1) (list-ref center 2))))
-  (check "outside left stays red"
+  (test-assert "outside left stays red"
          (and (> (car outside-l) 180) (< (list-ref outside-l 2) 120)))
-  (check "outside right stays blue"
+  (test-assert "outside right stays blue"
          (and (< (car outside-r) 120) (> (list-ref outside-r 2) 180))))
 
-(if (> failures 0)
-    (error "ui_scene_glass_test failed" failures))
-(display "ALL UI SCENE GLASS TESTS PASSED")
-(newline)
+(test-end "ui-scene-glass-test")
+(finish-tests "ui-scene-glass-test")

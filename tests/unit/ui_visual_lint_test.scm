@@ -1,16 +1,12 @@
 ; Prompt D static visual lint: no hand-drawn ASCII icon glyphs and no
 ; hard-coded 1280x800 portal geometry in the component library.
 (import (scheme base)
+        (npl test)
         (scheme file)
         (scheme write))
 
-(define failures 0)
-(define (check name cond)
-  (if cond
-      (begin (display "PASS: ") (display name) (newline))
-      (begin
-        (set! failures (+ failures 1))
-        (display "FAIL: ") (display name) (newline))))
+(test-begin "ui-visual-lint-test")
+
 
 (define (read-source-file path)
   (call-with-input-file path
@@ -21,7 +17,7 @@
               (list->string (reverse chars))
               (loop (cons ch chars))))))))
 
-(define text (read-source-file "lib/npl/ui/components.sld"))
+(define text (read-source-file "lib/npl/ui/components/lib/npl/ui/components.sld"))
 
 (define (contains? needle)
   (let ((n (string-length needle))
@@ -32,16 +28,14 @@
         ((string=? (substring text i (+ i n)) needle) #t)
         (else (loop (+ i 1)))))))
 
-(check "component library uses ui-icon" (contains? "ui-icon"))
-(check "no checkmark ASCII glyph" (not (contains? "✓")))
-(check "no cross ASCII glyph" (not (contains? "✕")))
-(check "no triangle markers" (not (contains? "▾")))
-(check "no triangle markers (play)" (not (contains? "▶")))
-(check "no triangle markers (down)" (not (contains? "▼")))
-(check "no 1280 hard-coded width" (not (contains? "1280")))
-(check "no 800 hard-coded height" (not (contains? "800")))
+(test-assert "component library uses ui-icon" (contains? "ui-icon"))
+(test-assert "no checkmark ASCII glyph" (not (contains? "✓")))
+(test-assert "no cross ASCII glyph" (not (contains? "✕")))
+(test-assert "no triangle markers" (not (contains? "▾")))
+(test-assert "no triangle markers (play)" (not (contains? "▶")))
+(test-assert "no triangle markers (down)" (not (contains? "▼")))
+(test-assert "no 1280 hard-coded width" (not (contains? "1280")))
+(test-assert "no 800 hard-coded height" (not (contains? "800")))
 
-(if (> failures 0)
-    (error "ui_visual_lint_test failed" failures))
-(display "ALL UI VISUAL LINT TESTS PASSED")
-(newline)
+(test-end "ui-visual-lint-test")
+(finish-tests "ui-visual-lint-test")

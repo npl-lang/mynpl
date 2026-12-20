@@ -1,0 +1,11 @@
+(package
+  (schema-version 3)
+  (name npl-ui-sxml)
+  (version "0.1.0")
+  (dependencies
+    (path "../core")
+    (path "../anim"))
+  (libraries
+    ((npl ui sxml) "lib/npl/ui/sxml.sld"))
+  (tests
+    "tests/ui_l1_test.scm"))

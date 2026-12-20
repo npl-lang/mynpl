@@ -1,0 +1,8 @@
+(package
+  (schema-version 3)
+  (name npl-ui-tw)
+  (version "0.1.0")
+  (dependencies
+    (path "../core"))
+  (libraries
+    ((npl ui tw) "lib/npl/ui/tw.sld")))

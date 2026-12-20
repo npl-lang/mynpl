@@ -1,0 +1,11 @@
+(package
+  (schema-version 3)
+  (name nune-music-player)
+  (version "0.1.0")
+  (dependencies
+    (path "../..")
+    (path "../../pkgs/ds")
+    (path "../../pkgs/media")
+    (path "../../pkgs/music"))
+  (tools
+    (nune-music-player "main.scm")))

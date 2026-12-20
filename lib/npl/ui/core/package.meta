@@ -1,0 +1,23 @@
+(package
+  (schema-version 3)
+  (name npl-ui-core)
+  (version "0.1.0")
+  (libraries
+    ((npl ui native) "lib/npl/ui/native.sld")
+    ((npl ui signal) "lib/npl/ui/signal.sld")
+    ((npl ui draw) "lib/npl/ui/draw.sld")
+    ((npl ui path) "lib/npl/ui/path.sld")
+    ((npl ui async) "lib/npl/ui/async.sld")
+    ((npl ui text-edit) "lib/npl/ui/text-edit.sld")
+    ((npl ui theme) "lib/npl/ui/theme.sld")
+    ((npl ui scene) "lib/npl/ui/scene.sld"))
+  (tests
+    "tests/ui_cursor_test.scm"
+    "tests/ui_font_coverage_test.scm"
+    "tests/ui_glass_test.scm"
+    "tests/ui_icons_test.scm"
+    "tests/ui_l0_test.scm"
+    "tests/ui_material_test.scm"
+    "tests/ui_path_test.scm"
+    "tests/ui_render_v2_test.scm"
+    "tests/ui_scene_motion_test.scm"))

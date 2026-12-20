@@ -1,0 +1,20 @@
+(package
+  (schema-version 3)
+  (name npl-ui-examples)
+  (version "0.1.0")
+  (dependencies
+    (path "../..")
+    (path "../../pkgs/ds"))
+  (tools
+    (hello-window "hello_window.scm")
+    (studio-showcase "studio_showcase.scm")
+    (design-systems-showcase "design_systems_showcase.scm")
+    (log-viewer "log_viewer.scm")
+    (code-editor "code_editor.scm")
+    (liquid-glass "liquid_glass.scm")
+    (canvas-paint "canvas_paint.scm")
+    (components-playground "components_playground.scm")
+    (theme-lab "theme_lab.scm")
+    (tw-gallery "tw_gallery.scm")
+    (vector-playground "vector_playground.scm")
+    (bench-10k-quads "bench_10k_quads.scm")))

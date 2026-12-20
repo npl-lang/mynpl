@@ -1,6 +1,26 @@
 # npl-ui
 
-GPU-accelerated desktop UI framework for [NPL](https://github.com/kimmywork/npl) (WebGPU via `wgpu-native`, supporting Linux, macOS, and Windows), packaged as a **standalone schema-3 NPL package** with zero modifications required to the `npl` compiler or runtime.
+GPU-accelerated desktop UI framework for [NPL](https://github.com/kimmywork/npl) (WebGPU via `wgpu-native`, supporting Linux, macOS, and Windows), organized as a **multi-package schema-3 workspace** with zero modifications required to the `npl` compiler or runtime.
+
+## Package Layout
+
+- **Core subpackages under `lib/npl/ui/`** (re-exported by root `package.meta` via `(export (path ...))`):
+  - `lib/npl/ui/core` (`npl-ui-core`): `native`, `signal`, `draw`, `path`, `async`, `text-edit`, `theme`, `scene`
+  - `lib/npl/ui/anim` (`npl-ui-anim`): spring & tween animations
+  - `lib/npl/ui/sxml` (`npl-ui-sxml`): declarative SXML VNode engine
+  - `lib/npl/ui/tw` (`npl-ui-tw`): Tailwind-style utility notation
+  - `lib/npl/ui/components` (`npl-ui-components`): `canvas`, `primitives`, `components`
+  - `lib/npl/ui/inspector` (`npl-ui-inspector`): `inspector-model`, `inspector`
+  - `lib/npl/ui/automation` (`npl-ui-automation`): headless UI automation & test driver
+- **Optional subpackages under `pkgs/`**:
+  - `pkgs/ds` (`npl-ui-ds`): Material Design 3, Fluent 2, IBM Carbon, Apple HIG, and Nune design systems
+  - `pkgs/media` (`npl-ui-media`): audio playback & image decoding bindings
+  - `pkgs/music` (`npl-ui-music`): Nune music client modules & NetEase integration
+  - `pkgs/markdown` & `pkgs/markdown-html`: CommonMark / GFM parser & HTML renderer
+- **Example application packages under `examples/`**:
+  - `examples/ui` (`npl-ui-examples`): UI showcases and playgrounds
+  - `examples/nune-music-player` (`nune-music-player`): standalone Nune music player app
+  - `examples/fieldbook` (`mynpl-fieldbook-example`): Fieldbook showcase app
 
 ## Prerequisites
 
@@ -27,15 +47,15 @@ cmake --build build
 ## Test & Run Examples (with unmodified `npl`)
 
 ```bash
-# Run all 23 unit tests (via npli)
-npl --locked test
+# Run all tests across root and subpackages in parallel (via npli + (npl test))
+NPL_NATIVE_LINK=shared npl --locked test --all -j 4
 
-# Build & run any example (use NPL_NATIVE_LINK=shared so compiled executables share libnpl_runtime)
-NPL_NATIVE_LINK=shared npl --locked run studio-showcase
-NPL_NATIVE_LINK=shared npl --locked run hello-window
+# Build & run any UI example
+NPL_NATIVE_LINK=shared npl --manifest examples/ui/package.meta --locked run studio-showcase
+NPL_NATIVE_LINK=shared npl --manifest examples/ui/package.meta --locked run hello-window
 
-# Headless PNG / PPM capture
-NPL_NATIVE_LINK=shared npl --locked run studio-showcase --headless-png studio.png
+# Build & run the standalone Nune music player
+NPL_NATIVE_LINK=shared npl --manifest examples/nune-music-player/package.meta --locked run nune-music-player
 
 # Full visual quality gate
 ./tools/ui_visual_gate.sh
@@ -50,9 +70,9 @@ NPL_NATIVE_LINK=shared npl --locked run studio-showcase --headless-png studio.pn
 2. Add `npl-ui` to your project's schema-3 `package.meta`:
    ```scheme
    (dependencies
-     (github (kimmywork npl-ui) v0.1.0))
+     (github (npl-lang mynpl) v0.1.0))
    ;; or during local development:
-   ;; (dependencies (path "../npl-ui"))
+   ;; (dependencies (path "../mynpl"))
    ```
 3. Run `npl pkg resolve`, then import `(npl ui)` normally:
    ```scheme

@@ -1,0 +1,23 @@
+(package
+  (schema-version 3)
+  (name npl-ui-music)
+  (version "0.1.0")
+  (dependencies
+    (path "../..")
+    (path "../ds")
+    (path "../media"))
+  (libraries
+    ((npl ui music qrcode) "lib/npl/ui/music/qrcode.sld")
+    ((npl ui music netease) "lib/npl/ui/music/netease.sld")
+    ((npl ui music nune-cache) "lib/npl/ui/music/nune-cache.sld")
+    ((npl ui music nune-icons) "lib/npl/ui/music/nune-icons.sld")
+    ((npl ui music nune-viz) "lib/npl/ui/music/nune-viz.sld")
+    ((npl ui music nune-persist) "lib/npl/ui/music/nune-persist.sld")
+    ((npl ui music nune-state) "lib/npl/ui/music/nune-state.sld")
+    ((npl ui music nune-auth) "lib/npl/ui/music/nune-auth.sld")
+    ((npl ui music nune-queue) "lib/npl/ui/music/nune-queue.sld")
+    ((npl ui music nune-browse) "lib/npl/ui/music/nune-browse.sld")
+    ((npl ui music nune-search) "lib/npl/ui/music/nune-search.sld")
+    ((npl ui music nune-detail) "lib/npl/ui/music/nune-detail.sld"))
+  (tests
+    "tests/music_test.scm"))

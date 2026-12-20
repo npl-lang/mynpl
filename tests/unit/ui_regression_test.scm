@@ -6,6 +6,7 @@
 ;   - idle frames do not submit
 ;   - half-leading text centering
 (import (scheme base)
+        (npl test)
         (scheme process-context)
         (scheme write)
         (npl ui)
@@ -15,16 +16,11 @@
         (npl ui async)
         (npl thread virtual))
 
-(define failures 0)
-(define (check name cond)
-  (if cond
-      (begin (display "PASS: ") (display name) (newline))
-      (begin
-        (set! failures (+ failures 1))
-        (display "FAIL: ") (display name) (newline))))
+(test-begin "ui-regression-test")
+
 
 (define (check-close? name got want tolerance)
-  (check name (<= (abs (- got want)) tolerance)))
+  (test-assert name (<= (abs (- got want)) tolerance)))
 
 ;; 1. Clicking the text child of a text input focuses the focusable ancestor,
 ;;    then an IME commit reaches the text buffer.
@@ -39,13 +35,13 @@
       (let ((mx (+ (node-rect-x input) 8.0))
             (my (+ (node-rect-y input) 8.0)))
         (scene-dispatch-mouse! sr EVT-MOUSE-DOWN 1 mx my 0)
-        (check "click focuses focusable ancestor"
+        (test-assert "click focuses focusable ancestor"
                (eq? (scene-root-focused sr) input))
         (scene-dispatch-ime! sr EVT-IME-COMMIT "你好" 0)
-        (check "IME commit reaches text buffer"
+        (test-assert "IME commit reaches text buffer"
                (string=? (text-buffer-text tb) "你好"))
         (scene-dispatch-key! sr EVT-KEY-DOWN 65 0 MOD-SUPER)
-        (check "Cmd+A select-all reaches the text buffer"
+        (test-assert "Cmd+A select-all reaches the text buffer"
                (string=? (text-buffer-selected-text tb) "你好")))
       (dispose))))
 
@@ -61,10 +57,10 @@
       (scene-layout! sr 200.0 200.0)
       (scene-dispatch-mouse! sr EVT-MOUSE-DOWN 1 10.0 80.0 0)
       (scene-dispatch-mouse! sr EVT-MOUSE-UP 1 10.0 80.0 0)
-      (check "clipped-out child does not click" (not clicked))
+      (test-assert "clipped-out child does not click" (not clicked))
       (scene-dispatch-mouse! sr EVT-MOUSE-DOWN 1 10.0 10.0 0)
       (scene-dispatch-mouse! sr EVT-MOUSE-UP 1 10.0 10.0 0)
-      (check "visible child still clicks" clicked)
+      (test-assert "visible child still clicks" clicked)
       (dispose))))
 
 ;; 2b. Overlapping portals hit-test topmost-first (paint order is reversed).
@@ -79,8 +75,8 @@
       (node-append-child! root p1)
       (node-append-child! root p2)
       (scene-layout! sr 100.0 100.0)
-      (check "topmost portal wins hit-test" (eq? (scene-hit-test sr 20.0 20.0) p2))
-      (check "lower portal hit outside topmost"
+      (test-assert "topmost portal wins hit-test" (eq? (scene-hit-test sr 20.0 20.0) p2))
+      (test-assert "lower portal hit outside topmost"
              (eq? (scene-hit-test sr 2.0 2.0) p1))
       (dispose))))
 
@@ -94,16 +90,16 @@
          (else #t))))
   (if can-window?
       (let ((h (ui-window-create "NPL Studio — 中文 Title" 120 80)))
-        (check "window created for title test" (> h 0))
-        (check "UTF-8 title round-trips"
+        (test-assert "window created for title test" (> h 0))
+        (test-assert "UTF-8 title round-trips"
                (string=? (ui-window-title h) "NPL Studio — 中文 Title"))
-        (check "title test window destroyed" (= (ui-window-destroy h) 0)))
+        (test-assert "title test window destroyed" (= (ui-window-destroy h) 0)))
       (begin
         (display "SKIP: UTF-8 window title test (no DISPLAY on headless Linux)")
         (newline))))
 
 ;; 3b. FFI bytevector/string guards reject Scheme pairs safely (npl_is_boxed).
-(check "ui-frame-submit rejects pair instead of crashing"
+(test-assert "ui-frame-submit rejects pair instead of crashing"
        (< (ui-frame-submit -1 '(1 . 2) 4) 0))
 
 ;; 4. Virtual-list keeps the sub-row remainder as pixel scroll offset.
@@ -127,15 +123,15 @@
 (let ((app (lambda ()
              `(box (width 100 height 50)
                 (text (font-size 14.0) "idle")))))
-  (check "one tick submits the initial frame"
+  (test-assert "one tick submits the initial frame"
          (= (ui-run-headless-ticks 120 80 app 1) 1))
-  (check "20 idle ticks submit no extra frames"
+  (test-assert "20 idle ticks submit no extra frames"
          (= (ui-run-headless-ticks 120 80 app 20) 1)))
 
 ;; Failed painting still releases the reactive root and restores scale.
 (let ((cleaned? #f)
       (old-scale (ui-scale-factor)))
-  (check "headless frame propagates the original render exception"
+  (test-assert "headless frame propagates the original render exception"
     (guard (condition
              ((error-object? condition)
               (string=? (error-object-message condition) "failed paint")))
@@ -148,8 +144,8 @@
             node))
         2.0)
       #f))
-  (check "headless frame disposes its root on failure" cleaned?)
-  (check "headless frame restores scale on failure" (= old-scale (ui-scale-factor))))
+  (test-assert "headless frame disposes its root on failure" cleaned?)
+  (test-assert "headless frame restores scale on failure" (= old-scale (ui-scale-factor))))
 
 ;; 6. Half-leading centers a single glyph in a fixed-height control.
 (let* ((rgba
@@ -175,7 +171,7 @@
                       (if (and found (not first)) y first)
                       (if found y last)))
               (cons first last)))))
-  (check "glyph pixels found" (and (car extent) (cdr extent)))
+  (test-assert "glyph pixels found" (and (car extent) (cdr extent)))
   (if (and (car extent) (cdr extent))
       (let ((top (car extent))
             (bottom (- 39 (cdr extent))))
@@ -197,7 +193,7 @@
               (loop (+ i 4)
                     (if (> (bytevector-u8-ref rgba i) 40) (+ n 1) n))
               n))))
-  (check "CJK text rasterizes visible glyphs" (> lit 100)))
+  (test-assert "CJK text rasterizes visible glyphs" (> lit 100)))
 
 ;; 7b. Nested input click uses absolute layout coordinates, not rect sums.
 (create-root
@@ -210,10 +206,10 @@
            (sr (make-scene-root root)))
       (scene-layout! sr 400.0 200.0)
       (let-values (((ax ay) (node-absolute-xy input)))
-        (check "nested input absolute origin" (and (> ax 40.0) (> ay 40.0)))
+        (test-assert "nested input absolute origin" (and (> ax 40.0) (> ay 40.0)))
         (scene-dispatch-mouse! sr EVT-MOUSE-DOWN 1
                                (+ ax 40.0) (+ ay 18.0) 0)
-        (check "click moves caret off the end"
+        (test-assert "click moves caret off the end"
                (< (text-buffer-cursor tb) 6)))
       (dispose))))
 
@@ -223,7 +219,7 @@
                             (lambda (v) (set! result v)))))
     (virtual-thread-join! vt))
   (ui-drain-main-queue!)
-  (check "ui-spawn-async starts work" (= result 42)))
+  (test-assert "ui-spawn-async starts work" (= result 42)))
 
 ;; 8. C scene only re-measures the changed text node and springs converge.
 (create-root
@@ -241,10 +237,10 @@
       (let ((before (ui-scene-text-measure-count)))
         (node-prop-set! b 'text "bbb-updated")
         (scene-layout! sr 300.0 100.0)
-        (check "only changed text node re-measured"
+        (test-assert "only changed text node re-measured"
                (= (- (ui-scene-text-measure-count) before) 1)))
       (node-animate-spring! a ANIM-TX 50.0 380.0 28.0)
-      (check "spring starts active" (> (ui-scene-active-anims) 0))
+      (test-assert "spring starts active" (> (ui-scene-active-anims) 0))
       (let loop ((i 0))
         (if (< i 120)
             (begin
@@ -252,12 +248,10 @@
               (scene-layout! sr 300.0 100.0)
               (loop (+ i 1)))))
       (scene-sync-transforms! sr)
-      (check "spring reaches target"
+      (test-assert "spring reaches target"
              (< (abs (- (node-translate-x a) 50.0)) 1.0))
-      (check "spring stops when converged" (= (ui-scene-active-anims) 0))
+      (test-assert "spring stops when converged" (= (ui-scene-active-anims) 0))
       (dispose))))
 
-(if (> failures 0)
-    (error "ui_regression_test failed" failures))
-(display "ALL UI REGRESSION TESTS PASSED")
-(newline)
+(test-end "ui-regression-test")
+(finish-tests "ui-regression-test")

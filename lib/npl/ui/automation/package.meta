@@ -1,0 +1,9 @@
+(package
+  (schema-version 3)
+  (name npl-ui-automation)
+  (version "0.1.0")
+  (dependencies
+    (path "../core")
+    (path "../sxml"))
+  (libraries
+    ((npl ui automation) "lib/npl/ui/automation.sld")))

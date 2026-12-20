@@ -1,14 +1,14 @@
 # NPL 语言 / 运行时 / 编译器性能与内存优化设计文档
 
 > 目标仓库：`npl`（runtime / GC / compiler / stdlib）
-> 背景输入：`mynpl/build/zune_music_player_memory_analysis.md` 及 macOS arm64 4 份 1ms CPU 采样（`sample_of_zune_music_player_01..04.txt`）
+> 背景输入：`mynpl/build/nune_music_player_memory_analysis.md` 及 macOS arm64 4 份 1ms CPU 采样（`sample_of_nune_music_player_01..04.txt`）
 > 目标：消除长时运行桌面 GUI / 高频分配应用的内存棘轮（16.7GB 峰值）、O(全堆) Minor GC 卡顿以及热路径数值塔/TLS 分配开销。
 
 ---
 
 ## 1. 问题诊断总览
 
-从 `zune_music_player` 30 分钟长时运行采样中观察到的语言/运行时层核心瓶颈：
+从 `nune_music_player` 30 分钟长时运行采样中观察到的语言/运行时层核心瓶颈：
 
 | 现象 | 实测证据 | 根因定位 |
 |---|---|---|
@@ -21,7 +21,7 @@
 
 ### 1.1 Windows 2.38 GB 进程内存转储（DMP）实测佐证
 
-对 Windows 实测运行态 `zune_music_player.DMP`（`MEM_PRIVATE COMMIT` 合计 **2,383.33 MB**）按页头魔数与对象 tag 全量统计：
+对 Windows 实测运行态 `nune_music_player.DMP`（`MEM_PRIVATE COMMIT` 合计 **2,383.33 MB**）按页头魔数与对象 tag 全量统计：
 
 | 内存区域 | 占用 | 占比 | 关键发现 |
 |---|---:|---:|---|
@@ -144,7 +144,7 @@ Sample 02 中 `for-each`（27 采样）与 `assoc`（29 采样）频繁触发 `n
 
 ## 4. 验收指标与回归验证方案
 
-1. **长时运行内存回归**：`NPL_STATS=1 ./build/zune_music_player` 连续播放 + 后台切出/切回 30 分钟：
+1. **长时运行内存回归**：`NPL_STATS=1 ./build/nune_music_player` 连续播放 + 后台切出/切回 30 分钟：
    - 峰值 footprint 控制在 **< 600 MB**（修复前 16.7 GB）；
    - 后台静置 1 分钟后经 `madvise` / `MEM_DECOMMIT` 物理内存回落稳定，无单调增长；
    - `SIGINFO` 中 `gc.full_collections > 0` 且 `bibop.old_pages` 有回落。

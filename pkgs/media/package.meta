@@ -1,0 +1,10 @@
+(package
+  (schema-version 3)
+  (name npl-ui-media)
+  (version "0.1.0")
+  (dependencies
+    (path "../../lib/npl/ui/core"))
+  (libraries
+    ((npl ui media) "lib/npl/ui/media.sld"))
+  (tests
+    "tests/media_test.scm"))
