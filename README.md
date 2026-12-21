@@ -24,10 +24,10 @@ GPU-accelerated desktop UI framework for [NPL](https://github.com/kimmywork/npl)
 
 ## Prerequisites
 
-- An unmodified installation or build of `npl` (`npl`, `nplc`, `npli`, `include/npl/npl.h`, `lib/npl/libnpl_runtime.{so,dylib,dll}`)
+- An unmodified installation or build of `npl` (`npl`, `nplc`, `npli`, `include/npl/npl.h`, `lib/npl/libnpl_runtime.{a,so,dylib,dll}`)
 - CMake >= 3.20 and a C99 compiler
 - Platform system libraries:
-  - **Linux**: `libx11-dev`, `libfreetype-dev`, `libfontconfig-dev`, `pkg-config`, Vulkan driver
+  - **Linux**: `libx11-dev`, `libfreetype-dev`, `libfontconfig-dev`, `pkg-config`, Vulkan driver (plus `libavcodec-dev`, `libavformat-dev`, `libavutil-dev`, `libswscale-dev`, `libswresample-dev`, `libasound2-dev` for media/audio)
   - **macOS**: Xcode Command Line Tools (Cocoa / Metal / CoreText)
   - **Windows**: Win32 SDK (MSVC or MinGW-w64)
 
@@ -37,12 +37,27 @@ GPU-accelerated desktop UI framework for [NPL](https://github.com/kimmywork/npl)
 # 1. Fetch wgpu-native v29.0.1.1 (the sole third-party dependency)
 ./tools/fetch_wgpu_native.sh        # or ./tools/fetch_wgpu_native.ps1 on Windows
 
-# 2. Build libnpl_ui and stage it (plus wgpu_native) into ./lib/npl/native/
+# 2. Build both static (libnpl_ui.a) and shared (libnpl_ui.{so,dylib,dll})
+#    and stage them (plus wgpu_native) into ./lib/npl/native/
 cmake -S . -B build -DNPL_PREFIX=/path/to/npl/prefix
 cmake --build build
 ```
 
-`libnpl_ui` and its sibling `wgpu_native` are staged into `./lib/npl/native/` with `$ORIGIN` / `@loader_path` rpath, which `(npl native)` discovers automatically when running from this directory.
+Both static (`libnpl_ui.a` + `libwgpu_native.a`) and shared (`libnpl_ui.{so,dylib,dll}` + `wgpu_native`) libraries are staged into `./lib/npl/native/`, and `npl build` also invokes CMake automatically via `CMakeLists.txt`.
+
+## Standalone Static Binaries (`NPL_NATIVE_LINK=static`)
+
+With `NPL_NATIVE_LINK=static`, `npl` links `libnpl_ui.a`, `libwgpu_native.a`, and `libnpl_runtime.a` directly into a single self-contained executable that runs from any directory without `NPL_NATIVE_PATH` or external `.so`/`.dylib` files:
+
+```bash
+# Build a self-contained Nune music player binary
+NPL_NATIVE_LINK=static npl --manifest examples/nune-music-player/package.meta --locked -j 4 build nune-music-player -o ./nune-music-player
+./nune-music-player
+
+# Build any other UI example statically
+NPL_NATIVE_LINK=static npl --manifest examples/ui/package.meta --locked -j 4 build hello-window -o ./hello-window
+./hello-window
+```
 
 ## Test & Run Examples (with unmodified `npl`)
 
@@ -63,18 +78,15 @@ NPL_NATIVE_LINK=shared npl --manifest examples/nune-music-player/package.meta --
 
 ## Use `npl-ui` from Another NPL Project
 
-1. Install `libnpl_ui` into your NPL toolchain prefix (or add `<npl-ui>/lib/npl/native` to `NPL_NATIVE_PATH`):
-   ```bash
-   cmake --install build --prefix /path/to/npl/prefix
-   ```
-2. Add `npl-ui` to your project's schema-3 `package.meta`:
+1. Add `npl-ui` to your project's schema-3 `package.meta`:
    ```scheme
    (dependencies
      (github (npl-lang mynpl) v0.1.0))
    ;; or during local development:
    ;; (dependencies (path "../mynpl"))
    ```
-3. Run `npl pkg resolve`, then import `(npl ui)` normally:
+2. Run `npl pkg resolve`, then import `(npl ui)` normally:
    ```scheme
    (import (scheme base) (npl ui))
    ```
+3. Build statically with `NPL_NATIVE_LINK=static npl build` (or install `libnpl_ui` into your NPL prefix via `cmake --install build --prefix /path/to/npl/prefix` for shared/interpreter runs).
