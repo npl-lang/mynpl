@@ -12,6 +12,41 @@
     (export (path "lib/npl/ui/automation")))
   (libraries
     ((npl ui) "lib/npl/ui.sld"))
+  (native
+    (prebuilt
+      (linux-x86_64
+        (static "lib/npl/native/libnpl_ui.a" "lib/npl/native/libwgpu_native.a")
+        (shared "lib/npl/native/libnpl_ui.so"))
+      (linux-arm64
+        (static "lib/npl/native/libnpl_ui.a" "lib/npl/native/libwgpu_native.a")
+        (shared "lib/npl/native/libnpl_ui.so"))
+      (darwin-arm64
+        (static "lib/npl/native/libnpl_ui.a" "lib/npl/native/libwgpu_native.a")
+        (shared "lib/npl/native/libnpl_ui.dylib"))
+      (darwin-x86_64
+        (static "lib/npl/native/libnpl_ui.a" "lib/npl/native/libwgpu_native.a")
+        (shared "lib/npl/native/libnpl_ui.dylib"))
+      (windows-x86_64
+        (static "lib/npl/native/libnpl_ui.a" "lib/npl/native/libwgpu_native.a")
+        (shared "lib/npl/native/libnpl_ui.dll.a")))
+    (system-libs
+      (linux ("X11" "freetype" "fontconfig"
+              "avcodec" "avformat" "avutil" "swscale" "swresample" "asound"
+              "dl" "pthread" "m"))
+      (darwin ((framework "Cocoa")
+               (framework "QuartzCore")
+               (framework "Metal")
+               (framework "CoreText")
+               (framework "CoreGraphics")
+               (framework "CoreFoundation")
+               (framework "Foundation")
+               (framework "AudioToolbox")
+               (framework "IOKit")
+               (framework "Security")
+               "objc"))
+      (windows ("user32" "gdi32" "imm32" "winmm"
+                "d3d12" "dxgi" "d3dcompiler" "opengl32"
+                "ws2_32" "userenv" "bcrypt" "ntdll" "advapi32" "shell32" "ole32"))))
   (tests
     "tests/unit/ui_corner_style_test.scm"
     "tests/unit/ui_e2e_click_test.scm"

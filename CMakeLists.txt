@@ -30,11 +30,13 @@ endif()
 # Support both <prefix>/include/npl/npl.h and checkout runtime/npl.h
 set(_npl_inc_dirs "${NPL_INCLUDE_DIR}" "${NPL_INCLUDE_DIR}/npl")
 
+set(NPL_NATIVE_LINK "shared" CACHE STRING "NPL native link mode (shared or static)")
+
 find_library(NPL_RUNTIME_SHARED
   NAMES npl_runtime libnpl_runtime
   HINTS "${NPL_PREFIX}/lib/npl" "${NPL_PREFIX}/lib"
 )
-if(NOT NPL_RUNTIME_SHARED AND NOT APPLE)
+if(NOT NPL_RUNTIME_SHARED AND NOT APPLE AND NOT NPL_NATIVE_LINK STREQUAL "static")
   message(FATAL_ERROR
     "Could not find shared libnpl_runtime under ${NPL_PREFIX}/lib/npl.")
 endif()
@@ -77,7 +79,7 @@ endif()
 
 # ---- Sources & platform bindings --------------------------------------------
 set(_ui_native_dir "${CMAKE_SOURCE_DIR}/lib/npl/ui/native")
-set(_npl_ui_sources
+set(_npl_ui_core_sources
   ${_ui_native_dir}/ui_handles.c
   ${_ui_native_dir}/ui_gpu_wgpu.c
   ${_ui_native_dir}/ui_image_registry.c
@@ -91,20 +93,36 @@ set(_npl_ui_sources
   ${_ui_native_dir}/ui_text_cache.c
   ${_ui_native_dir}/ui_path.c
   ${_ui_native_dir}/ui_eq.c
-  ${_ui_native_dir}/ui_media.c
   ${_ui_native_dir}/ui_ffi.c
 )
+set(_npl_ui_media_source "${_ui_native_dir}/ui_media.c")
 
 set(_npl_ui_libs "")
 set(_npl_ui_defs "")
+set(_npl_ui_media_defs "")
+set(_npl_ui_media_static_defs "")
 set(_npl_ui_includes ${_npl_inc_dirs} "${NPL_WGPU_NATIVE_DIR}/include")
+set(_npl_ui_media_includes "")
+
+# On Linux, FFmpeg/ALSA live in standard system library directories so static
+# linking via package.meta system-libs works out of the box. On macOS/Windows,
+# FFmpeg typically lives in non-standard Homebrew/vcpkg prefixes without -L
+# flags in package.meta, so disable FFmpeg in libnpl_ui.a by default unless
+# explicitly opted in.
+if(UNIX AND NOT APPLE)
+  option(NPL_UI_STATIC_FFMPEG "Enable FFmpeg in static libnpl_ui.a" ON)
+else()
+  option(NPL_UI_STATIC_FFMPEG "Enable FFmpeg in static libnpl_ui.a" OFF)
+endif()
 
 if(WIN32)
-  list(APPEND _npl_ui_sources ${_ui_native_dir}/ui_platform_win32.c)
+  list(APPEND _npl_ui_core_sources ${_ui_native_dir}/ui_platform_win32.c)
   if(EXISTS "${NPL_WGPU_NATIVE_DIR}/lib/libwgpu_native.dll.a")
     set(_npl_wgpu_link "${NPL_WGPU_NATIVE_DIR}/lib/libwgpu_native.dll.a")
+    set(_npl_wgpu_static "${NPL_WGPU_NATIVE_DIR}/lib/libwgpu_native.a")
   else()
     set(_npl_wgpu_link "${NPL_WGPU_NATIVE_DIR}/lib/wgpu_native.dll.lib")
+    set(_npl_wgpu_static "${NPL_WGPU_NATIVE_DIR}/lib/wgpu_native.lib")
   endif()
   set(_npl_wgpu_runtime "${NPL_WGPU_NATIVE_DIR}/lib/wgpu_native.dll")
   list(APPEND _npl_ui_libs "${_npl_wgpu_link}" user32 gdi32 imm32 winmm)
@@ -115,16 +133,20 @@ if(WIN32)
   if(PkgConfig_FOUND)
     pkg_check_modules(NPL_UI_FFMPEG QUIET libavcodec libavformat libavutil libswscale libswresample)
     if(NPL_UI_FFMPEG_FOUND)
-      list(APPEND _npl_ui_defs NPL_UI_HAS_FFMPEG=1)
-      list(APPEND _npl_ui_includes ${NPL_UI_FFMPEG_INCLUDE_DIRS})
+      list(APPEND _npl_ui_media_defs NPL_UI_HAS_FFMPEG=1)
+      if(NPL_UI_STATIC_FFMPEG)
+        list(APPEND _npl_ui_media_static_defs NPL_UI_HAS_FFMPEG=1)
+      endif()
+      list(APPEND _npl_ui_media_includes ${NPL_UI_FFMPEG_INCLUDE_DIRS})
       list(APPEND _npl_ui_libs ${NPL_UI_FFMPEG_LINK_LIBRARIES})
     endif()
   endif()
 elseif(APPLE)
   enable_language(OBJC)
-  list(APPEND _npl_ui_sources ${_ui_native_dir}/ui_platform_macos.m)
+  list(APPEND _npl_ui_core_sources ${_ui_native_dir}/ui_platform_macos.m)
   set(_npl_wgpu_link "${NPL_WGPU_NATIVE_DIR}/lib/libwgpu_native.dylib")
   set(_npl_wgpu_runtime "${NPL_WGPU_NATIVE_DIR}/lib/libwgpu_native.dylib")
+  set(_npl_wgpu_static "${NPL_WGPU_NATIVE_DIR}/lib/libwgpu_native.a")
   list(APPEND _npl_ui_libs "${_npl_wgpu_link}"
     "-framework Cocoa" "-framework QuartzCore" "-framework CoreText"
     "-framework CoreGraphics" "-framework CoreFoundation"
@@ -133,15 +155,19 @@ elseif(APPLE)
   if(PkgConfig_FOUND)
     pkg_check_modules(NPL_UI_FFMPEG QUIET libavcodec libavformat libavutil libswscale libswresample)
     if(NPL_UI_FFMPEG_FOUND)
-      list(APPEND _npl_ui_defs NPL_UI_HAS_FFMPEG=1)
-      list(APPEND _npl_ui_includes ${NPL_UI_FFMPEG_INCLUDE_DIRS})
+      list(APPEND _npl_ui_media_defs NPL_UI_HAS_FFMPEG=1)
+      if(NPL_UI_STATIC_FFMPEG)
+        list(APPEND _npl_ui_media_static_defs NPL_UI_HAS_FFMPEG=1)
+      endif()
+      list(APPEND _npl_ui_media_includes ${NPL_UI_FFMPEG_INCLUDE_DIRS})
       list(APPEND _npl_ui_libs ${NPL_UI_FFMPEG_LINK_LIBRARIES})
     endif()
   endif()
 else()
-  list(APPEND _npl_ui_sources ${_ui_native_dir}/ui_platform_linux.c)
+  list(APPEND _npl_ui_core_sources ${_ui_native_dir}/ui_platform_linux.c)
   set(_npl_wgpu_link "${NPL_WGPU_NATIVE_DIR}/lib/libwgpu_native.so")
   set(_npl_wgpu_runtime "${NPL_WGPU_NATIVE_DIR}/lib/libwgpu_native.so")
+  set(_npl_wgpu_static "${NPL_WGPU_NATIVE_DIR}/lib/libwgpu_native.a")
   find_package(PkgConfig QUIET)
   if(PkgConfig_FOUND)
     pkg_check_modules(NPL_UI_X11 QUIET x11)
@@ -150,13 +176,19 @@ else()
     pkg_check_modules(NPL_UI_ALSA QUIET alsa)
   endif()
   if(NPL_UI_FFMPEG_FOUND)
-    list(APPEND _npl_ui_defs NPL_UI_HAS_FFMPEG=1)
-    list(APPEND _npl_ui_includes ${NPL_UI_FFMPEG_INCLUDE_DIRS})
+    list(APPEND _npl_ui_media_defs NPL_UI_HAS_FFMPEG=1)
+    if(NPL_UI_STATIC_FFMPEG)
+      list(APPEND _npl_ui_media_static_defs NPL_UI_HAS_FFMPEG=1)
+    endif()
+    list(APPEND _npl_ui_media_includes ${NPL_UI_FFMPEG_INCLUDE_DIRS})
     list(APPEND _npl_ui_libs ${NPL_UI_FFMPEG_LINK_LIBRARIES})
   endif()
   if(NPL_UI_ALSA_FOUND)
-    list(APPEND _npl_ui_defs NPL_UI_HAS_ALSA=1)
-    list(APPEND _npl_ui_includes ${NPL_UI_ALSA_INCLUDE_DIRS})
+    list(APPEND _npl_ui_media_defs NPL_UI_HAS_ALSA=1)
+    if(NPL_UI_STATIC_FFMPEG)
+      list(APPEND _npl_ui_media_static_defs NPL_UI_HAS_ALSA=1)
+    endif()
+    list(APPEND _npl_ui_media_includes ${NPL_UI_ALSA_INCLUDE_DIRS})
     list(APPEND _npl_ui_libs ${NPL_UI_ALSA_LIBRARIES})
   endif()
   if(NPL_UI_X11_FOUND)
@@ -197,77 +229,151 @@ add_custom_command(
   VERBATIM)
 add_custom_target(npl_ui_shaders DEPENDS "${_npl_ui_shader_header}")
 
-# ---- Build shared libnpl_ui into ./lib/npl/native/ for auto-discovery -------
+# ---- Output directory for shared & static native libraries ------------------
 set(NPL_NATIVE_OUTPUT_DIR "${CMAKE_SOURCE_DIR}/lib/npl/native" CACHE PATH
   "Directory where libnpl_ui and sibling wgpu_native are staged for (npl native)")
 
-add_library(npl_ui SHARED ${_npl_ui_sources})
-add_dependencies(npl_ui npl_ui_shaders)
-set_target_properties(npl_ui PROPERTIES
-  OUTPUT_NAME "npl_ui"
-  LIBRARY_OUTPUT_DIRECTORY "${NPL_NATIVE_OUTPUT_DIR}"
-  RUNTIME_OUTPUT_DIRECTORY "${NPL_NATIVE_OUTPUT_DIR}"
-  ARCHIVE_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/lib"
-)
-target_include_directories(npl_ui PRIVATE
+# Optional sanitizer instrumentation for native debugging (OFF | address | thread | undefined).
+set(NPL_UI_SANITIZER "OFF" CACHE STRING "Enable Clang/GCC sanitizer for libnpl_ui (OFF, address, thread, undefined)")
+set_property(CACHE NPL_UI_SANITIZER PROPERTY STRINGS OFF address thread undefined)
+
+# Shared OBJECT library for all non-media sources (compiled once for both targets).
+add_library(npl_ui_objects OBJECT ${_npl_ui_core_sources})
+add_dependencies(npl_ui_objects npl_ui_shaders)
+set_target_properties(npl_ui_objects PROPERTIES POSITION_INDEPENDENT_CODE ON)
+target_include_directories(npl_ui_objects PRIVATE
   "${_ui_native_dir}"
   "${CMAKE_BINARY_DIR}/generated"
   ${_npl_ui_includes}
 )
 if(_npl_ui_defs)
-  target_compile_definitions(npl_ui PRIVATE ${_npl_ui_defs})
+  target_compile_definitions(npl_ui_objects PRIVATE ${_npl_ui_defs})
 endif()
-
-if(APPLE)
-  # Resolve runtime NplVal helpers from the host npli/nplc shared runtime.
-  target_link_options(npl_ui PRIVATE "-Wl,-undefined,dynamic_lookup")
-  set_target_properties(npl_ui PROPERTIES
-    BUILD_RPATH "@loader_path"
-    INSTALL_RPATH "@loader_path"
-  )
-elseif(WIN32)
-  target_link_libraries(npl_ui PRIVATE "${NPL_RUNTIME_SHARED}")
-  if(MSVC)
-    set_target_properties(npl_ui PROPERTIES WINDOWS_EXPORT_ALL_SYMBOLS ON)
-  else()
-    target_link_options(npl_ui PRIVATE -Wl,--export-all-symbols)
-  endif()
-else()
-  target_link_libraries(npl_ui PRIVATE "${NPL_RUNTIME_SHARED}")
-  set_target_properties(npl_ui PROPERTIES
-    BUILD_RPATH "$ORIGIN"
-    INSTALL_RPATH "$ORIGIN"
-  )
-endif()
-target_link_libraries(npl_ui PRIVATE ${_npl_ui_libs})
-
 if(MSVC)
-  target_compile_options(npl_ui PRIVATE /W3)
+  target_compile_options(npl_ui_objects PRIVATE /W3)
 else()
-  target_compile_options(npl_ui PRIVATE -Wall -Wextra)
+  target_compile_options(npl_ui_objects PRIVATE -Wall -Wextra)
 endif()
-
-# Optional sanitizer instrumentation for native debugging (OFF | address | thread | undefined).
-set(NPL_UI_SANITIZER "OFF" CACHE STRING "Enable Clang/GCC sanitizer for libnpl_ui (OFF, address, thread, undefined)")
-set_property(CACHE NPL_UI_SANITIZER PROPERTY STRINGS OFF address thread undefined)
 if(NPL_UI_SANITIZER AND NOT NPL_UI_SANITIZER STREQUAL "OFF" AND NOT MSVC)
   message(STATUS "npl_ui: enabling sanitizer=${NPL_UI_SANITIZER}")
-  target_compile_options(npl_ui PRIVATE "-fsanitize=${NPL_UI_SANITIZER}" -fno-omit-frame-pointer -g)
-  target_link_options(npl_ui PRIVATE "-fsanitize=${NPL_UI_SANITIZER}")
+  target_compile_options(npl_ui_objects PRIVATE "-fsanitize=${NPL_UI_SANITIZER}" -fno-omit-frame-pointer -g)
 endif()
 
-# Copy wgpu_native shared library beside libnpl_ui so $ORIGIN/@loader_path finds it.
-get_filename_component(_wgpu_rt_name "${_npl_wgpu_runtime}" NAME)
-add_custom_command(TARGET npl_ui POST_BUILD
-  COMMAND ${CMAKE_COMMAND} -E make_directory "${NPL_NATIVE_OUTPUT_DIR}"
-  COMMAND ${CMAKE_COMMAND} -E copy_if_different
-    "${_npl_wgpu_runtime}" "${NPL_NATIVE_OUTPUT_DIR}/${_wgpu_rt_name}"
-  COMMENT "npl_ui: staging ${_wgpu_rt_name} beside libnpl_ui"
+# ---- Static archive libnpl_ui.a (for NPL_NATIVE_LINK=static) ----------------
+add_library(npl_ui_static STATIC
+  $<TARGET_OBJECTS:npl_ui_objects>
+  ${_npl_ui_media_source}
 )
+add_dependencies(npl_ui_static npl_ui_shaders)
+set_target_properties(npl_ui_static PROPERTIES
+  OUTPUT_NAME "npl_ui"
+  ARCHIVE_OUTPUT_DIRECTORY "${NPL_NATIVE_OUTPUT_DIR}"
+)
+target_include_directories(npl_ui_static PRIVATE
+  "${_ui_native_dir}"
+  "${CMAKE_BINARY_DIR}/generated"
+  ${_npl_ui_includes}
+  ${_npl_ui_media_includes}
+)
+if(_npl_ui_defs OR _npl_ui_media_static_defs)
+  target_compile_definitions(npl_ui_static PRIVATE ${_npl_ui_defs} ${_npl_ui_media_static_defs})
+endif()
+if(MSVC)
+  target_compile_options(npl_ui_static PRIVATE /W3)
+else()
+  target_compile_options(npl_ui_static PRIVATE -Wall -Wextra)
+endif()
+if(NPL_UI_SANITIZER AND NOT NPL_UI_SANITIZER STREQUAL "OFF" AND NOT MSVC)
+  target_compile_options(npl_ui_static PRIVATE "-fsanitize=${NPL_UI_SANITIZER}" -fno-omit-frame-pointer -g)
+endif()
 
-# Optional install into <NPL_PREFIX>/lib/npl/native for global discovery.
-install(TARGETS npl_ui
-  LIBRARY DESTINATION lib/npl/native
-  RUNTIME DESTINATION lib/npl/native
-)
-install(FILES "${_npl_wgpu_runtime}" DESTINATION lib/npl/native)
+if(EXISTS "${_npl_wgpu_static}")
+  get_filename_component(_wgpu_static_name "${_npl_wgpu_static}" NAME)
+  add_custom_command(TARGET npl_ui_static POST_BUILD
+    COMMAND ${CMAKE_COMMAND} -E make_directory "${NPL_NATIVE_OUTPUT_DIR}"
+    COMMAND ${CMAKE_COMMAND} -E copy_if_different
+      "${_npl_wgpu_static}" "${NPL_NATIVE_OUTPUT_DIR}/${_wgpu_static_name}"
+    COMMENT "npl_ui: staging ${_wgpu_static_name} beside libnpl_ui.a"
+  )
+endif()
+
+# ---- Shared library libnpl_ui.{so,dylib,dll} (for npli / shared builds) -----
+if(APPLE OR NPL_RUNTIME_SHARED)
+  add_library(npl_ui SHARED
+    $<TARGET_OBJECTS:npl_ui_objects>
+    ${_npl_ui_media_source}
+  )
+  add_dependencies(npl_ui npl_ui_shaders)
+  set_target_properties(npl_ui PROPERTIES
+    OUTPUT_NAME "npl_ui"
+    LIBRARY_OUTPUT_DIRECTORY "${NPL_NATIVE_OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY "${NPL_NATIVE_OUTPUT_DIR}"
+    ARCHIVE_OUTPUT_DIRECTORY "${NPL_NATIVE_OUTPUT_DIR}"
+  )
+  target_include_directories(npl_ui PRIVATE
+    "${_ui_native_dir}"
+    "${CMAKE_BINARY_DIR}/generated"
+    ${_npl_ui_includes}
+    ${_npl_ui_media_includes}
+  )
+  if(_npl_ui_defs OR _npl_ui_media_defs)
+    target_compile_definitions(npl_ui PRIVATE ${_npl_ui_defs} ${_npl_ui_media_defs})
+  endif()
+
+  if(APPLE)
+    # Resolve runtime NplVal helpers from the host npli/nplc shared runtime.
+    target_link_options(npl_ui PRIVATE "-Wl,-undefined,dynamic_lookup")
+    set_target_properties(npl_ui PROPERTIES
+      BUILD_RPATH "@loader_path"
+      INSTALL_RPATH "@loader_path"
+    )
+  elseif(WIN32)
+    target_link_libraries(npl_ui PRIVATE "${NPL_RUNTIME_SHARED}")
+    if(MSVC)
+      set_target_properties(npl_ui PROPERTIES WINDOWS_EXPORT_ALL_SYMBOLS ON)
+    else()
+      target_link_options(npl_ui PRIVATE -Wl,--export-all-symbols)
+    endif()
+  else()
+    target_link_libraries(npl_ui PRIVATE "${NPL_RUNTIME_SHARED}")
+    set_target_properties(npl_ui PROPERTIES
+      BUILD_RPATH "$ORIGIN"
+      INSTALL_RPATH "$ORIGIN"
+    )
+  endif()
+  target_link_libraries(npl_ui PRIVATE ${_npl_ui_libs})
+
+  if(MSVC)
+    target_compile_options(npl_ui PRIVATE /W3)
+  else()
+    target_compile_options(npl_ui PRIVATE -Wall -Wextra)
+  endif()
+  if(NPL_UI_SANITIZER AND NOT NPL_UI_SANITIZER STREQUAL "OFF" AND NOT MSVC)
+    target_compile_options(npl_ui PRIVATE "-fsanitize=${NPL_UI_SANITIZER}" -fno-omit-frame-pointer -g)
+    target_link_options(npl_ui PRIVATE "-fsanitize=${NPL_UI_SANITIZER}")
+  endif()
+
+  # Copy wgpu_native shared library beside libnpl_ui so $ORIGIN/@loader_path finds it.
+  get_filename_component(_wgpu_rt_name "${_npl_wgpu_runtime}" NAME)
+  add_custom_command(TARGET npl_ui POST_BUILD
+    COMMAND ${CMAKE_COMMAND} -E make_directory "${NPL_NATIVE_OUTPUT_DIR}"
+    COMMAND ${CMAKE_COMMAND} -E copy_if_different
+      "${_npl_wgpu_runtime}" "${NPL_NATIVE_OUTPUT_DIR}/${_wgpu_rt_name}"
+    COMMENT "npl_ui: staging ${_wgpu_rt_name} beside libnpl_ui"
+  )
+
+  # Optional install into <NPL_PREFIX>/lib/npl/native for global discovery.
+  install(TARGETS npl_ui npl_ui_static
+    LIBRARY DESTINATION lib/npl/native
+    RUNTIME DESTINATION lib/npl/native
+    ARCHIVE DESTINATION lib/npl/native
+  )
+  install(FILES "${_npl_wgpu_runtime}" DESTINATION lib/npl/native)
+else()
+  install(TARGETS npl_ui_static
+    ARCHIVE DESTINATION lib/npl/native
+  )
+endif()
+if(EXISTS "${_npl_wgpu_static}")
+  install(FILES "${_npl_wgpu_static}" DESTINATION lib/npl/native)
+endif()
