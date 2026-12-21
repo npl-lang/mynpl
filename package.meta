@@ -2,84 +2,27 @@
   (schema-version 3)
   (name npl-ui)
   (version "0.1.0")
+  (dependencies
+    (export (path "lib/npl/ui/core"))
+    (export (path "lib/npl/ui/anim"))
+    (export (path "lib/npl/ui/sxml"))
+    (export (path "lib/npl/ui/tw"))
+    (export (path "lib/npl/ui/components"))
+    (export (path "lib/npl/ui/inspector"))
+    (export (path "lib/npl/ui/automation")))
   (libraries
-    ((npl ui) "lib/npl/ui.sld")
-    ((npl ui native) "lib/npl/ui/native.sld")
-    ((npl ui signal) "lib/npl/ui/signal.sld")
-    ((npl ui async) "lib/npl/ui/async.sld")
-    ((npl ui draw) "lib/npl/ui/draw.sld")
-    ((npl ui path) "lib/npl/ui/path.sld")
-    ((npl ui theme) "lib/npl/ui/theme.sld")
-    ((npl ui tw) "lib/npl/ui/tw.sld")
-    ((npl ui scene) "lib/npl/ui/scene.sld")
-    ((npl ui anim) "lib/npl/ui/anim.sld")
-    ((npl ui sxml) "lib/npl/ui/sxml.sld")
-    ((npl ui canvas) "lib/npl/ui/canvas.sld")
-    ((npl ui text-edit) "lib/npl/ui/text-edit.sld")
-    ((npl ui primitives) "lib/npl/ui/primitives.sld")
-    ((npl ui components) "lib/npl/ui/components.sld")
-    ((npl ui inspector-model) "lib/npl/ui/inspector-model.sld")
-    ((npl ui inspector) "lib/npl/ui/inspector.sld")
-    ((npl ui automation) "lib/npl/ui/automation.sld")
-    ((npl ui music qrcode) "lib/npl/ui/music/qrcode.sld")
-    ((npl ui music netease) "lib/npl/ui/music/netease.sld")
-    ((npl ui music nune-cache) "lib/npl/ui/music/nune-cache.sld")
-    ((npl ui music nune-icons) "lib/npl/ui/music/nune-icons.sld")
-    ((npl ui music nune-viz) "lib/npl/ui/music/nune-viz.sld")
-    ((npl ui music nune-persist) "lib/npl/ui/music/nune-persist.sld")
-    ((npl ui music nune-state) "lib/npl/ui/music/nune-state.sld")
-    ((npl ui music nune-auth) "lib/npl/ui/music/nune-auth.sld")
-    ((npl ui music nune-queue) "lib/npl/ui/music/nune-queue.sld")
-    ((npl ui music nune-browse) "lib/npl/ui/music/nune-browse.sld")
-    ((npl ui music nune-search) "lib/npl/ui/music/nune-search.sld")
-    ((npl ui music nune-detail) "lib/npl/ui/music/nune-detail.sld")
-    ((npl ui ds material3) "lib/npl/ui/ds/material3.sld")
-    ((npl ui ds fluent2) "lib/npl/ui/ds/fluent2.sld")
-    ((npl ui ds carbon) "lib/npl/ui/ds/carbon.sld")
-    ((npl ui ds shared) "lib/npl/ui/ds/shared.sld")
-    ((npl ui ds zune) "lib/npl/ui/ds/zune.sld")
-    ((npl ui ds material3-ext) "lib/npl/ui/ds/material3-ext.sld")
-    ((npl ui ds fluent2-ext) "lib/npl/ui/ds/fluent2-ext.sld")
-    ((npl ui ds carbon-ext) "lib/npl/ui/ds/carbon-ext.sld")
-    ((npl ui ds apple-hig-ext) "lib/npl/ui/ds/apple-hig-ext.sld")
-    ((npl ui ds apple-hig) "lib/npl/ui/ds/apple-hig.sld"))
-  (tools
-    (hello-window "examples/ui/hello_window.scm")
-    (studio-showcase "examples/ui/studio_showcase.scm")
-    (design-systems-showcase "examples/ui/design_systems_showcase.scm")
-    (zune-music-player "examples/ui/zune_music_player.scm")
-    (log-viewer "examples/ui/log_viewer.scm")
-    (code-editor "examples/ui/code_editor.scm")
-    (liquid-glass "examples/ui/liquid_glass.scm")
-    (canvas-paint "examples/ui/canvas_paint.scm")
-    (components-playground "examples/ui/components_playground.scm")
-    (theme-lab "examples/ui/theme_lab.scm")
-    (tw-gallery "examples/ui/tw_gallery.scm")
-    (vector-playground "examples/ui/vector_playground.scm")
-    (bench-10k-quads "examples/ui/bench_10k_quads.scm"))
+    ((npl ui) "lib/npl/ui.sld"))
   (tests
-    "tests/unit/ui_automation_test.scm"
     "tests/unit/ui_corner_style_test.scm"
-    "tests/unit/ui_cursor_test.scm"
-    "tests/unit/ui_design_systems_test.scm"
     "tests/unit/ui_e2e_click_test.scm"
-    "tests/unit/ui_font_coverage_test.scm"
-    "tests/unit/ui_glass_test.scm"
-    "tests/unit/ui_icons_test.scm"
     "tests/unit/ui_image_test.scm"
-    "tests/unit/ui_l0_test.scm"
-    "tests/unit/ui_l1_test.scm"
     "tests/unit/ui_l2_test.scm"
     "tests/unit/ui_live_resize_vlist_test.scm"
-    "tests/unit/ui_material_test.scm"
     "tests/unit/ui_motion_test.scm"
-    "tests/unit/ui_path_test.scm"
     "tests/unit/ui_portal_test.scm"
     "tests/unit/ui_regression_test.scm"
-    "tests/unit/ui_render_v2_test.scm"
     "tests/unit/ui_scene_bench_test.scm"
     "tests/unit/ui_scene_glass_test.scm"
-    "tests/unit/ui_scene_motion_test.scm"
     "tests/unit/ui_surfaces_test.scm"
     "tests/unit/ui_theme_tw_canvas_test.scm"
     "tests/unit/ui_visual_lint_test.scm"))

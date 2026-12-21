@@ -1,39 +1,35 @@
 (import (scheme base)
+        (npl test)
         (scheme write)
         (npl ui)
         (npl ui scene)
         (npl ui text-edit))
 
-(define failures 0)
-(define (check name cond)
-  (if cond
-      (begin (display "PASS: ") (display name) (newline))
-      (begin
-        (set! failures (+ failures 1))
-        (display "FAIL: ") (display name) (newline))))
+(test-begin "ui-l2-test")
+
 
 ;; 1. Text Editor Buffer: Unicode/CJK, Selection, IME, Undo/Redo, Multiline
 (let ((tb (make-text-buffer "Hello" #t)))
   (text-buffer-insert! tb " 世界")
-  (check "text insert Unicode/CJK" (string=? (text-buffer-text tb) "Hello 世界"))
+  (test-assert "text insert Unicode/CJK" (string=? (text-buffer-text tb) "Hello 世界"))
   (text-buffer-ime-preedit! tb "zhong" 5)
-  (check "IME preedit stored" (string=? (text-buffer-preedit tb) "zhong"))
+  (test-assert "IME preedit stored" (string=? (text-buffer-preedit tb) "zhong"))
   (text-buffer-ime-commit! tb "中文")
-  (check "IME commit appends and clears preedit"
+  (test-assert "IME commit appends and clears preedit"
          (and (string=? (text-buffer-text tb) "Hello 世界中文")
               (string=? (text-buffer-preedit tb) "")))
   (text-buffer-undo! tb)
-  (check "undo reverts IME commit" (string=? (text-buffer-text tb) "Hello 世界"))
+  (test-assert "undo reverts IME commit" (string=? (text-buffer-text tb) "Hello 世界"))
   (text-buffer-redo! tb)
-  (check "redo restores IME commit" (string=? (text-buffer-text tb) "Hello 世界中文"))
+  (test-assert "redo restores IME commit" (string=? (text-buffer-text tb) "Hello 世界中文"))
   (text-buffer-select-all! tb)
-  (check "select-all selects full text"
+  (test-assert "select-all selects full text"
          (string=? (text-buffer-selected-text tb) "Hello 世界中文"))
   (text-buffer-insert! tb "line1\nline2")
-  (check "replace selection + multiline split"
+  (test-assert "replace selection + multiline split"
          (equal? (text-buffer-lines tb) '("line1" "line2")))
   (let-values (((line col) (text-buffer-cursor-line-col tb)))
-    (check "multiline cursor line=1 col=5" (and (= line 1) (= col 5)))))
+    (test-assert "multiline cursor line=1 col=5" (and (= line 1) (= col 5)))))
 
 ;; 2. VirtualList O(visible) mounting for 100,000 rows
 (let* ((big-vec (make-vector 100000 "log entry"))
@@ -48,7 +44,7 @@
               `(text () ,(string-append (number->string idx) ": " item)))))
         d-fn)))
   (let ((n (scene-node-count vl-node)))
-    (check "100k virtual-list mounts only O(visible) nodes (< 40)" (< n 40)))
+    (test-assert "100k virtual-list mounts only O(visible) nodes (< 40)" (< n 40)))
   (dispose))
 
 ;; 3. Theme Dark/Light Toggle & Tier 2 Components Full Headless GPU Render
@@ -62,11 +58,11 @@
        (stats (make-inspector-stats))
        (rows-sig (make-signal '(("1" "alpha") ("2" "beta"))))
        (tb (make-text-buffer "NPL UI")))
-  (check "default theme is dark" (eq? (theme-token 'name) 'dark))
+  (test-assert "default theme is dark" (eq? (theme-token 'name) 'dark))
   (toggle-theme!)
-  (check "toggle-theme switches to light" (eq? (theme-token 'name) 'light))
+  (test-assert "toggle-theme switches to light" (eq? (theme-token 'name) 'light))
   (toggle-theme!)
-  (check "toggle-theme switches back to dark" (eq? (theme-token 'name) 'dark))
+  (test-assert "toggle-theme switches back to dark" (eq? (theme-token 'name) 'dark))
 
   (let ((rgba
          (ui-run-headless-frame 320 240
@@ -84,15 +80,14 @@
                 ,(ui-toast toast-msg)
                 ,(ui-dialog dlg-open "Title" (lambda () '(text () "Body")) (lambda () #f))
                 ,(ui-inspector-overlay insp-open stats))))))
-    (check "headless full component dashboard rendered 320x240 RGBA"
+    (test-assert "headless full component dashboard rendered 320x240 RGBA"
            (= (bytevector-length rgba) (* 320 240 4)))
     ;; Verify non-zero rendered alpha & color pixels exist
     (let loop ((i 0) (non-zero 0))
       (if (>= i (bytevector-length rgba))
-          (check "rendered framebuffer has visible pixels" (> non-zero 1000))
+          (test-assert "rendered framebuffer has visible pixels" (> non-zero 1000))
           (loop (+ i 4)
                 (if (> (bytevector-u8-ref rgba i) 0) (+ non-zero 1) non-zero))))))
 
-(if (> failures 0)
-    (error "ui_l2_test failed" failures)
-    (begin (display "ALL L2 TESTS PASSED") (newline)))
+(test-end "ui-l2-test")
+(finish-tests "ui-l2-test")

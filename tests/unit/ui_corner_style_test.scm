@@ -3,19 +3,15 @@
 ; superellipse.  The 45-degree corner pixel is the discriminator: a circle of
 ; radius 50 on a 100px box lies outside the squircle region there.
 (import (scheme base)
+        (npl test)
         (scheme write)
         (npl ui))
 
+(test-begin "ui-corner-style-test")
+
 (define w 140)
 (define h 140)
-(define failures 0)
 
-(define (check name cond)
-  (if cond
-      (begin (display "PASS: ") (display name) (newline))
-      (begin
-        (set! failures (+ failures 1))
-        (display "FAIL: ") (display name) (newline))))
 
 (define (px rgba x y)
   (let ((p (* (+ (* y w) x) 4)))
@@ -49,17 +45,15 @@
 ; Near the 45-degree diagonal the circle boundary is 35.4px from the centre
 ; while the squircle reaches ~42px, so screen (30,30) is outside a circle but
 ; inside a squircle.
-(check "circular corner rejects the diagonal pixel"
+(test-assert "circular corner rejects the diagonal pixel"
        (not (bright? (px circle-frame 30 30))))
-(check "continuous corner fills the diagonal pixel"
+(test-assert "continuous corner fills the diagonal pixel"
        (bright? (px squircle-global 30 30)))
-(check "per-node corner-style overrides the circular default"
+(test-assert "per-node corner-style overrides the circular default"
        (bright? (px squircle-prop 30 30)))
-(check "both styles agree at the box centre"
+(test-assert "both styles agree at the box centre"
        (and (bright? (px circle-frame 70 70))
             (bright? (px squircle-global 70 70))))
 
-(if (> failures 0)
-    (error "ui_corner_style_test failed" failures))
-(display "ALL UI CORNER STYLE TESTS PASSED")
-(newline)
+(test-end "ui-corner-style-test")
+(finish-tests "ui-corner-style-test")

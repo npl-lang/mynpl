@@ -18,38 +18,43 @@ jobs:
             libx11-dev libfreetype-dev libfontconfig-dev pkg-config \
             mesa-vulkan-drivers libvulkan-dev unzip fonts-noto-cjk \
             libavcodec-dev libavformat-dev libavutil-dev libswscale-dev libswresample-dev libasound2-dev
-      # Use the SDK revision from the last successful master CI. Moving NPL
-      # master currently fails the unchanged design-system and theme tests.
-      - name: Check out the known-good NPL SDK source
-        uses: actions/checkout@v7
-        with:
-          repository: kimmywork/npl
-          ref: 89b494af1956657b85551a445342d98deddec990
-          path: .cache/npl-ci-src
-          persist-credentials: false
 
-      - name: Build and install the pinned NPL SDK
-        run: |
-          cmake -S .cache/npl-ci-src -B "$RUNNER_TEMP/npl-build" -G Ninja \
-            -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_PREFIX="$RUNNER_TEMP/npl-sdk"
-          cmake --build "$RUNNER_TEMP/npl-build" --parallel 2
-          cmake --install "$RUNNER_TEMP/npl-build"
-          echo "$RUNNER_TEMP/npl-sdk/bin" >> "$GITHUB_PATH"
+      - uses: npl-lang/setup-npl@v1
+        id: sdk
+        with:
+          version: master
 
       - name: Fetch wgpu-native
         run: ./tools/fetch_wgpu_native.sh
 
       - name: Build libnpl_ui
+        env:
+          NPL_TOOLCHAIN: ${{ steps.sdk.outputs.toolchain-path }}
         run: |
-          cmake -S . -B build -G Ninja -DNPL_PREFIX="$RUNNER_TEMP/npl-sdk"
-          cmake --build build
+          cmake -S . -B build -G Ninja -DNPL_PREFIX="$NPL_TOOLCHAIN"
+          cmake --build build --parallel 2
 
-      - name: Run tests
+      - name: Run all package and subpackage tests
         env:
           NPL_NATIVE_LINK: shared
-        run: npl --locked test
+          NPL_TOOLCHAIN: ${{ steps.sdk.outputs.toolchain-path }}
+        run: |
+          export NPL_NATIVE_PATH="$PWD/lib/npl/native"
+          export LD_LIBRARY_PATH="$NPL_TOOLCHAIN/lib/npl${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
+          export XDG_RUNTIME_DIR="$RUNNER_TEMP/xdg"
+          mkdir -p -m 700 "$XDG_RUNTIME_DIR"
+          npl --locked test --all -j 4
 
-      - name: Build project
+      - name: Build packages and examples
         env:
           NPL_NATIVE_LINK: shared
-        run: npl --locked build
+          NPL_TOOLCHAIN: ${{ steps.sdk.outputs.toolchain-path }}
+        run: |
+          export NPL_NATIVE_PATH="$PWD/lib/npl/native"
+          export LD_LIBRARY_PATH="$NPL_TOOLCHAIN/lib/npl${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
+          npl --locked -j 4 build
+          npl --manifest pkgs/media/package.meta --locked -j 4 build
+          npl --manifest pkgs/ds/package.meta --locked -j 4 build
+          npl --manifest pkgs/music/package.meta --locked -j 4 build
+          npl --manifest examples/nune-music-player/package.meta --locked -j 4 build nune-music-player -o "$RUNNER_TEMP/nune-music-player"
+          npl --manifest examples/ui/package.meta --locked -j 4 build hello-window -o "$RUNNER_TEMP/hello-window"

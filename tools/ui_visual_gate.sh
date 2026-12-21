@@ -14,7 +14,7 @@ export NPL_NATIVE_LINK="${NPL_NATIVE_LINK:-shared}"
 render_2x() {
   local tool="$1"
   local out="$2"
-  (cd "$ROOT" && "$NPL_CLI" --locked run "$tool" --headless-ppm-2x "$out")
+  (cd "$ROOT" && "$NPL_CLI" --manifest "$ROOT/examples/ui/package.meta" --locked run "$tool" --headless-ppm-2x "$out")
 }
 
 render_2x hello-window "$OUT_DIR/hello_window.ppm"
@@ -22,7 +22,7 @@ render_2x log-viewer   "$OUT_DIR/log_viewer.ppm"
 render_2x code-editor  "$OUT_DIR/code_editor.ppm"
 
 echo "Font coverage:"
-(cd "$ROOT" && "$NPL_CLI" --locked repl tests/unit/ui_font_coverage_test.scm)
+(cd "$ROOT" && "$NPL_CLI" --manifest "$ROOT/lib/npl/ui/core/package.meta" --locked repl lib/npl/ui/core/tests/ui_font_coverage_test.scm)
 
 python3 - "$OUT_DIR" <<'PY'
 import sys

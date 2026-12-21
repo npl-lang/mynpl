@@ -2,20 +2,16 @@
 ; must be painted explicitly by the overlay pass.  Before the fix the portal
 ; subtree was never emitted, so this pixel stayed at the root background.
 (import (scheme base)
+        (npl test)
         (scheme write)
         (npl ui)
         (npl ui primitives))
 
+(test-begin "ui-portal-test")
+
 (define w 200)
 (define h 120)
-(define failures 0)
 
-(define (check name cond)
-  (if cond
-      (begin (display "PASS: ") (display name) (newline))
-      (begin
-        (set! failures (+ failures 1))
-        (display "FAIL: ") (display name) (newline))))
 
 (define (px rgba x y)
   (let ((p (* (+ (* y w) x) 4)))
@@ -36,17 +32,15 @@
                (box (width 4 height 24 bg #x22C55EFF))
                (text (font-size 13.0 color #xFFFFFFFF) "portal")))))))
 
-(check "normal content still paints"
+(test-assert "normal content still paints"
        (let ((c (px rgba 10 10)))
          (and (> (list-ref c 1) 150) (< (car c) 100))))
-(check "portal background paints above the root"
+(test-assert "portal background paints above the root"
        (let ((c (px rgba 100 60)))
          (and (> (car c) 30) (> (list-ref c 2) 40))))
-(check "portal child content paints"
+(test-assert "portal child content paints"
        (let ((c (px rgba 70 60)))
          (> (list-ref c 1) 150)))
 
-(if (> failures 0)
-    (error "ui_portal_test failed" failures))
-(display "ALL UI PORTAL TESTS PASSED")
-(newline)
+(test-end "ui-portal-test")
+(finish-tests "ui-portal-test")

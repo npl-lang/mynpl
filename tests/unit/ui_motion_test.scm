@@ -1,5 +1,6 @@
 ; Prompt E2: interruptible springs, EXITING nodes and layout-id FLIP.
 (import (scheme base)
+        (npl test)
         (scheme write)
         (scheme time)
         (npl ui)
@@ -9,13 +10,8 @@
         (npl ui async)
         (npl thread virtual))
 
-(define failures 0)
-(define (check name cond)
-  (if cond
-      (begin (display "PASS: ") (display name) (newline))
-      (begin
-        (set! failures (+ failures 1))
-        (display "FAIL: ") (display name) (newline))))
+(test-begin "ui-motion-test")
+
 
 (define (tick n)
   (let loop ((i 0))
@@ -37,11 +33,11 @@
 (tick 90)
 (scene-sync-transforms! sr1)
 (define settled-x (node-translate-x spring-node))
-(check "spring advances toward target" (> mid-x 20.0))
-(check "reverse is continuous (no jump)"
+(test-assert "spring advances toward target" (> mid-x 20.0))
+(test-assert "reverse is continuous (no jump)"
        (< (if (> mid-x after-reverse-x) (- mid-x after-reverse-x)
               (- after-reverse-x mid-x)) 20.0))
-(check "spring converges to reversed target" (< (abs settled-x) 2.0))
+(test-assert "spring converges to reversed target" (< (abs settled-x) 2.0))
 
 ;; 2. EXITING: node with `exit` stays mounted until the animation finishes.
 (define exit-child (mount-vnode `(box (width 10 height 10))))
@@ -50,12 +46,12 @@
 (define sr2 (make-scene-root exit-parent))
 (scene-layout! sr2 100 80)
 (node-remove-child! exit-parent exit-child)
-(check "EXITING node is kept for its animation"
+(test-assert "EXITING node is kept for its animation"
        (and (pair? (node-children exit-parent))
             (eq? (car (node-children exit-parent)) exit-child)))
 (virtual-thread-sleep! 0.4)
 (ui-drain-main-queue!)
-(check "EXITING node is released after the animation"
+(test-assert "EXITING node is released after the animation"
        (not (pair? (node-children exit-parent))))
 
 ;; 3. layout-id FLIP: old rect -> inverse transform -> spring to 0.
@@ -69,10 +65,10 @@
 (scene-layout! sr3 200 100)
 (scene-sync-transforms! sr3)
 (define flip-start (node-translate-x pill))
-(check "layout-id starts at the inverse offset" (< flip-start -80.0))
+(test-assert "layout-id starts at the inverse offset" (< flip-start -80.0))
 (tick 90)
 (scene-sync-transforms! sr3)
-(check "layout-id spring settles to zero" (> (node-translate-x pill) -2.0))
+(test-assert "layout-id spring settles to zero" (> (node-translate-x pill) -2.0))
 
 ;; 3a. SXML (transition (transform 'spring k d)) and (initial (scale ...)) set both axes.
 (let ((mn (mount-vnode
@@ -80,7 +76,7 @@
                    transition ((transform 'spring 400 30))
                    initial ((scale 0.8) (opacity 0.5))
                    animate ((scale 1.0) (opacity 1.0)))))))
-  (check "initial scale sets both scale-x and scale-y"
+  (test-assert "initial scale sets both scale-x and scale-y"
          (and (< (abs (- (node-scale-x mn) 0.8)) 0.01)
               (< (abs (- (node-scale-y mn) 0.8)) 0.01))))
 
@@ -89,7 +85,7 @@
 (define sr4 (make-scene-root timeline-node))
 (scene-layout! sr4 60 40)
 (ui-timeline (lambda () (to timeline-node '((opacity 0.5)) 'spring 300.0 24.0)))
-(check "ui-timeline/to starts a spring"
+(test-assert "ui-timeline/to starts a spring"
        (> (ui-scene-active-anims) 0))
 
 ;; 4. Concurrent spring budget (local reference, generous ceiling).
@@ -101,11 +97,9 @@
 (define t0 (current-jiffy))
 (tick 60)
 (define dt (/ (inexact (- (current-jiffy) t0)) (inexact (jiffies-per-second))))
-(check "20 springs x 60 frames stay cheap" (< dt 0.1))
-(check "springs reduce active animation count over time"
+(test-assert "20 springs x 60 frames stay cheap" (< dt 0.1))
+(test-assert "springs reduce active animation count over time"
        (>= (ui-scene-active-anims) 0))
 
-(if (> failures 0)
-    (error "ui_motion_test failed" failures))
-(display "ALL UI MOTION TESTS PASSED")
-(newline)
+(test-end "ui-motion-test")
+(finish-tests "ui-motion-test")

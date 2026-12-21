@@ -1,0 +1,11 @@
+(package
+  (schema-version 3)
+  (name npl-ui-inspector)
+  (version "0.1.0")
+  (dependencies
+    (path "../core")
+    (path "../sxml")
+    (path "../components"))
+  (libraries
+    ((npl ui inspector-model) "lib/npl/ui/inspector-model.sld")
+    ((npl ui inspector) "lib/npl/ui/inspector.sld")))

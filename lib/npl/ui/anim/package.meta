@@ -1,0 +1,8 @@
+(package
+  (schema-version 3)
+  (name npl-ui-anim)
+  (version "0.1.0")
+  (dependencies
+    (path "../core"))
+  (libraries
+    ((npl ui anim) "lib/npl/ui/anim.sld")))

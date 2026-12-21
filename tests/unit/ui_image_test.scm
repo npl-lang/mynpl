@@ -1,18 +1,14 @@
 ; (canvas ...) persistent raw-RGBA image textures + painter-image!.
 (import (scheme base)
+        (npl test)
         (scheme write)
         (npl ui))
 
+(test-begin "ui-image-test")
+
 (define w 100)
 (define h 100)
-(define failures 0)
 
-(define (check name cond)
-  (if cond
-      (begin (display "PASS: ") (display name) (newline))
-      (begin
-        (set! failures (+ failures 1))
-        (display "FAIL: ") (display name) (newline))))
 
 (define (px rgba x y)
   (let ((p (* (+ (* y w) x) 4)))
@@ -29,7 +25,7 @@
 (bytevector-u8-set! src 12 255)(bytevector-u8-set! src 13 255)(bytevector-u8-set! src 14 255)(bytevector-u8-set! src 15 255) ; white
 
 (define img (ui-image-create 2 2 src))
-(check "ui-image-create returns a positive id" (and (integer? img) (> img 0)))
+(test-assert "ui-image-create returns a positive id" (and (integer? img) (> img 0)))
 
 (define canvas-node
   (canvas 100 100
@@ -44,7 +40,7 @@
     (lambda () `(box (flex 1 width 100 height 100 bg #x101820FF)
        ,canvas-node))))
 
-(check "painter-image! draws persistent RGBA images"
+(test-assert "painter-image! draws persistent RGBA images"
        (let ((a (px rgba 22 22))
              (b (px rgba 47 22))
              (c (px rgba 22 47))
@@ -53,12 +49,10 @@
               (> (list-ref b 1) 200) (< (car b) 60)
               (> (list-ref c 2) 200) (< (car c) 60)
               (> (car d) 200) (> (list-ref d 1) 200) (> (list-ref d 2) 200))))
-(check "image does not bleed outside its rect"
+(test-assert "image does not bleed outside its rect"
        (let ((c (px rgba 5 5)))
          (and (< (car c) 60) (< (list-ref c 1) 60) (< (list-ref c 2) 60))))
-(check "image destroy accepts a valid id" (= (ui-image-destroy img) 0))
+(test-assert "image destroy accepts a valid id" (= (ui-image-destroy img) 0))
 
-(if (> failures 0)
-    (error "ui_image_test failed" failures))
-(display "ALL UI IMAGE TESTS PASSED")
-(newline)
+(test-end "ui-image-test")
+(finish-tests "ui-image-test")

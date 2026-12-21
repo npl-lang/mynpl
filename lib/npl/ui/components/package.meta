@@ -1,0 +1,11 @@
+(package
+  (schema-version 3)
+  (name npl-ui-components)
+  (version "0.1.0")
+  (dependencies
+    (path "../core")
+    (path "../sxml"))
+  (libraries
+    ((npl ui canvas) "lib/npl/ui/canvas.sld")
+    ((npl ui primitives) "lib/npl/ui/primitives.sld")
+    ((npl ui components) "lib/npl/ui/components.sld")))

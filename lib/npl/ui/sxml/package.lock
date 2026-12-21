@@ -1,0 +1,1 @@
+(npl-lock (format 1) (git) (packages ("149c690184586269d32d33ddcc2e1cd93f2a42b612c1f9700377ce3875b0ee14" ()) ("45c7aa26ead23fbcfeea9ec56f34f77653b624247942928e61d4d36dfade729a" ((path "../core"))) ("adedf7625ac1d6a1f83d11290c79a51711c71ec3f51e798f88776658d025d83b" ((path "../core") (path "../anim")))))

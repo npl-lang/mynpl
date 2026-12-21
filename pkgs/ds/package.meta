@@ -1,0 +1,20 @@
+(package
+  (schema-version 3)
+  (name npl-ui-ds)
+  (version "0.1.0")
+  (dependencies
+    (path "../.."))
+  (libraries
+    ((npl ui ds shared) "lib/npl/ui/ds/shared.sld")
+    ((npl ui ds material3) "lib/npl/ui/ds/material3.sld")
+    ((npl ui ds material3-ext) "lib/npl/ui/ds/material3-ext.sld")
+    ((npl ui ds fluent2) "lib/npl/ui/ds/fluent2.sld")
+    ((npl ui ds fluent2-ext) "lib/npl/ui/ds/fluent2-ext.sld")
+    ((npl ui ds carbon) "lib/npl/ui/ds/carbon.sld")
+    ((npl ui ds carbon-ext) "lib/npl/ui/ds/carbon-ext.sld")
+    ((npl ui ds apple-hig) "lib/npl/ui/ds/apple-hig.sld")
+    ((npl ui ds apple-hig-ext) "lib/npl/ui/ds/apple-hig-ext.sld")
+    ((npl ui ds nune) "lib/npl/ui/ds/nune.sld"))
+  (tests
+    "tests/ui_design_systems_test.scm"
+    "tests/ui_automation_test.scm"))
