@@ -28,8 +28,8 @@ GPU-accelerated desktop UI framework for [NPL](https://github.com/kimmywork/npl)
 - CMake >= 3.20 and a C99 compiler
 - Platform system libraries:
   - **Linux**: `libx11-dev`, `libfreetype-dev`, `libfontconfig-dev`, `pkg-config`, Vulkan driver (plus `libavcodec-dev`, `libavformat-dev`, `libavutil-dev`, `libswscale-dev`, `libswresample-dev`, `libasound2-dev` for media/audio)
-  - **macOS**: Xcode Command Line Tools (Cocoa / Metal / CoreText)
-  - **Windows**: Win32 SDK (MSVC or MinGW-w64)
+  - **macOS**: Xcode Command Line Tools (Cocoa / Metal / CoreText); install `brew install ffmpeg pkg-config` for audio/media support (including static builds)
+  - **Windows**: Win32 SDK (MSVC or MinGW-w64); install FFmpeg + `pkg-config` via MSYS2 or vcpkg for audio/media support (including static builds)
 
 ## Build Native Library (`libnpl_ui`)
 
@@ -58,6 +58,8 @@ NPL_NATIVE_LINK=static npl --manifest examples/nune-music-player/package.meta --
 NPL_NATIVE_LINK=static npl --manifest examples/ui/package.meta --locked -j 4 build hello-window -o ./hello-window
 ./hello-window
 ```
+
+FFmpeg audio/media support is enabled in `libnpl_ui.a` by default on all platforms whenever CMake finds FFmpeg via `pkg-config` (`NPL_UI_STATIC_FFMPEG=ON`). On macOS and Windows, root `package.meta` resolves FFmpeg link flags automatically via `(pkg-config (static ...))`; on Linux, it links via `system-libs`. Pass `-DNPL_UI_STATIC_FFMPEG=OFF` to CMake to build a media-free static archive. See [docs/static-native-linking.md](docs/static-native-linking.md) for platform details and troubleshooting.
 
 ## Test & Run Examples (with unmodified `npl`)
 

@@ -104,16 +104,12 @@ set(_npl_ui_media_static_defs "")
 set(_npl_ui_includes ${_npl_inc_dirs} "${NPL_WGPU_NATIVE_DIR}/include")
 set(_npl_ui_media_includes "")
 
-# On Linux, FFmpeg/ALSA live in standard system library directories so static
-# linking via package.meta system-libs works out of the box. On macOS/Windows,
-# FFmpeg typically lives in non-standard Homebrew/vcpkg prefixes without -L
-# flags in package.meta, so disable FFmpeg in libnpl_ui.a by default unless
-# explicitly opted in.
-if(UNIX AND NOT APPLE)
-  option(NPL_UI_STATIC_FFMPEG "Enable FFmpeg in static libnpl_ui.a" ON)
-else()
-  option(NPL_UI_STATIC_FFMPEG "Enable FFmpeg in static libnpl_ui.a" OFF)
-endif()
+# Enable FFmpeg in static libnpl_ui.a on all platforms when pkg-config finds
+# FFmpeg at configure time. Root package.meta resolves FFmpeg linker flags via
+# (pkg-config (static ...)) on macOS/Windows (supporting Homebrew, MSYS2, and
+# vcpkg prefixes) and via system-libs on Linux. Pass -DNPL_UI_STATIC_FFMPEG=OFF
+# to build a media-free static archive.
+option(NPL_UI_STATIC_FFMPEG "Enable FFmpeg in static libnpl_ui.a" ON)
 
 if(WIN32)
   list(APPEND _npl_ui_core_sources ${_ui_native_dir}/ui_platform_win32.c)
@@ -212,6 +208,12 @@ else()
     endif()
   endif()
   list(APPEND _npl_ui_libs "${_npl_wgpu_link}" m pthread)
+endif()
+
+if(NPL_UI_FFMPEG_FOUND)
+  message(STATUS "npl_ui: FFmpeg found (static libnpl_ui.a FFmpeg=${NPL_UI_STATIC_FFMPEG})")
+else()
+  message(STATUS "npl_ui: FFmpeg not found; building media stubs")
 endif()
 
 # ---- Embed WGSL shaders into generated header -------------------------------
