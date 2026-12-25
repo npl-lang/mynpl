@@ -29,9 +29,13 @@
       (windows-x86_64
         (static "lib/npl/native/libnpl_ui.a" "lib/npl/native/libwgpu_native.a")
         (shared "lib/npl/native/libnpl_ui.dll.a")))
+    (pkg-config
+      (static
+        (when (or (feature? darwin) (feature? windows))
+          (optional "libavformat" "libavcodec" "libswscale" "libswresample" "libavutil"))))
     (system-libs
       (linux ("X11" "freetype" "fontconfig"
-              "avcodec" "avformat" "avutil" "swscale" "swresample" "asound"
+              "avformat" "avcodec" "swscale" "swresample" "avutil" "asound"
               "dl" "pthread" "m"))
       (darwin ((framework "Cocoa")
                (framework "QuartzCore")

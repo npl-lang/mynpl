@@ -58,3 +58,15 @@ jobs:
           npl --manifest pkgs/music/package.meta --locked -j 4 build
           npl --manifest examples/nune-music-player/package.meta --locked -j 4 build nune-music-player -o "$RUNNER_TEMP/nune-music-player"
           npl --manifest examples/ui/package.meta --locked -j 4 build hello-window -o "$RUNNER_TEMP/hello-window"
+
+      - name: Build static standalone examples (NPL_NATIVE_LINK=static)
+        env:
+          NPL_NATIVE_LINK: static
+          NPL_TOOLCHAIN: ${{ steps.sdk.outputs.toolchain-path }}
+        run: |
+          nm -u lib/npl/native/libnpl_ui.a | grep -q avformat_open_input
+          npl --manifest examples/nune-music-player/package.meta --locked -j 4 build nune-music-player -o "$RUNNER_TEMP/nune-music-player-static"
+          npl --manifest examples/ui/package.meta --locked -j 4 build hello-window -o "$RUNNER_TEMP/hello-window-static"
+          test -x "$RUNNER_TEMP/nune-music-player-static"
+          test -x "$RUNNER_TEMP/hello-window-static"
+          ! ldd "$RUNNER_TEMP/nune-music-player-static" | grep -E "libnpl_ui|libwgpu_native|libnpl_runtime"
